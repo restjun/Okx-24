@@ -115,7 +115,7 @@ RSI_CHECK_CANDLES = 14
 # =========================================================
 
 EMA_FAST_PERIOD = 1
-EMA_MIDDLE_PERIOD = 25
+EMA_MIDDLE_PERIOD = 20
 EMA_SLOW_PERIOD = 50
 EMA_LONG_PERIOD = 200
 
@@ -133,10 +133,10 @@ USE_EMA_BEARISH_ALIGNMENT = "N"
 # =========================================================
 
 # 빠른 EMA를 여러 개 설정할 수 있습니다.
-EMA_CROSS_FAST_PERIODS = [1, 5, 10]
+EMA_CROSS_FAST_PERIODS = [20, 50]
 
 # 느린 EMA를 여러 개 설정할 수 있습니다.
-EMA_CROSS_SLOW_PERIODS = [25, 50, 100, 200]
+EMA_CROSS_SLOW_PERIODS = [1]
 
 # 빠른 EMA와 느린 EMA의 모든 조합을 각각 계산합니다.
 # 예: EMA1-25, EMA1-50, EMA5-25, EMA5-50 등
@@ -163,7 +163,7 @@ VOLUME_CANDLE_COUNT = 73
 USE_SIGNAL_DAILY_CHANGE = "Y"
 USE_SIGNAL_RSI_RANGE = "N"
 USE_SIGNAL_EMA_ALIGNMENT = "Y"
-USE_SIGNAL_EMA_BEARISH_BULLISH = "Y"
+USE_SIGNAL_EMA_BEARISH_BULLISH = "N"
 
 USE_SIGNAL_VOLUME_COMPARE = "N"
 
