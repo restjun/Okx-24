@@ -116,7 +116,7 @@ RSI_CHECK_CANDLES = 14
 # =========================================================
 
 EMA_FAST_PERIOD = 1
-EMA_MIDDLE_PERIOD = 14
+EMA_MIDDLE_PERIOD = 25
 EMA_SLOW_PERIOD = 50
 EMA_LONG_PERIOD = 200
 
