@@ -58,8 +58,8 @@ MAX_RETRIES = 20
 # 시간봉별 사용 설정
 # =========================================================
 
-USE_TIMEFRAME_15M = "N"
-USE_TIMEFRAME_1H = "Y"
+USE_TIMEFRAME_15M = "Y"
+USE_TIMEFRAME_1H = "N"
 USE_TIMEFRAME_4H = "N"
 USE_TIMEFRAME_1D = "N"
 
@@ -119,9 +119,9 @@ EMA_SLOW_PERIOD = 50
 EMA_LONG_PERIOD = 200
 
 USE_EMA_5 = "N"
-USE_EMA_10 = "Y"
+USE_EMA_10 = "N"
 USE_EMA_20 = "Y"
-USE_EMA_50 = "N"
+USE_EMA_50 = "Y"
 
 USE_EMA_BULLISH_ALIGNMENT = "Y"
 USE_EMA_BEARISH_ALIGNMENT = "N"
