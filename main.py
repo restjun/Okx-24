@@ -38,7 +38,7 @@ UTC = ZoneInfo("UTC")
 # 사용자 설정
 # =========================================================
 
-TOP_N = 20
+TOP_N = 50
 SHOW_TOP_LIST = "N"
 UPDATE_MINUTES = 1
 
@@ -135,7 +135,7 @@ USE_EMA_BEARISH_ALIGNMENT = "N"
 # 설정한 캔들 수까지만 카운팅을 표시합니다.
 # 30으로 설정하면 1~30까지 표시하고 31부터 표시하지 않습니다.
 
-ALIGNMENT_SIGNAL_MAX_CANDLES = 30
+ALIGNMENT_SIGNAL_MAX_CANDLES = 20
 
 
 # =========================================================
