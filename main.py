@@ -128,6 +128,17 @@ USE_EMA_BEARISH_ALIGNMENT = "N"
 
 
 # =========================================================
+# EMA 정배열 / 역배열 카운팅 설정
+# =========================================================
+
+# 정배열 또는 역배열이 완성된 첫 캔들을 1로 계산합니다.
+# 설정한 캔들 수까지만 카운팅을 표시합니다.
+# 30으로 설정하면 1~30까지 표시하고 31부터 표시하지 않습니다.
+
+ALIGNMENT_SIGNAL_MAX_CANDLES = 30
+
+
+# =========================================================
 # EMA 크로스 복수 설정
 # =========================================================
 
@@ -218,57 +229,34 @@ def get_ema_alignment_badge(row):
     if USE_SIGNAL_EMA_ALIGNMENT != "Y":
         return ""
 
-    if (
-        USE_EMA_BULLISH_ALIGNMENT != "Y"
-        and USE_EMA_BEARISH_ALIGNMENT != "Y"
-    ):
-        return ""
+    direction = row.get("ema_alignment_direction")
+    count = row.get("ema_alignment_count")
 
-    values = []
-
-    if USE_EMA_5 == "Y":
-        values.append(row.get("ema5"))
-
-    if USE_EMA_10 == "Y":
-        values.append(row.get("ema10"))
-
-    if USE_EMA_20 == "Y":
-        values.append(row.get("ema20"))
-
-    if USE_EMA_50 == "Y":
-        values.append(row.get("ema50"))
-
-    if len(values) < 2 or any(v is None for v in values):
+    if direction not in ("bullish", "bearish"):
         return ""
 
     try:
-        values = [float(v) for v in values]
+        count = int(count)
     except (TypeError, ValueError):
         return ""
 
-    if any(pd.isna(v) for v in values):
+    if not 1 <= count <= ALIGNMENT_SIGNAL_MAX_CANDLES:
         return ""
 
-    bullish = all(
-        values[i] > values[i + 1]
-        for i in range(len(values) - 1)
-    )
+    if direction == "bullish":
 
-    bearish = all(
-        values[i] < values[i + 1]
-        for i in range(len(values) - 1)
-    )
-
-    if USE_EMA_BULLISH_ALIGNMENT == "Y" and bullish:
         return (
             '<span class="ema-alignment-badge ema-bullish-badge">'
-            '정배열 통과</span>'
+            f'정배열 {count}/{ALIGNMENT_SIGNAL_MAX_CANDLES}'
+            '</span>'
         )
 
-    if USE_EMA_BEARISH_ALIGNMENT == "Y" and bearish:
+    if direction == "bearish":
+
         return (
             '<span class="ema-alignment-badge ema-bearish-badge">'
-            '역배열 통과</span>'
+            f'역배열 {count}/{ALIGNMENT_SIGNAL_MAX_CANDLES}'
+            '</span>'
         )
 
     return ""
@@ -1071,6 +1059,128 @@ def check_ema_alignment_values(values):
 
 
 # =========================================================
+# EMA 정배열 / 역배열 캔들별 카운팅
+# =========================================================
+
+def apply_ema_alignment_counters(
+    periods,
+    ema_series_map
+):
+
+    if not periods:
+        return periods
+
+    enabled_series = []
+
+    if USE_EMA_5 == "Y":
+        enabled_series.append(
+            ema_series_map.get("ema5")
+        )
+
+    if USE_EMA_10 == "Y":
+        enabled_series.append(
+            ema_series_map.get("ema10")
+        )
+
+    if USE_EMA_20 == "Y":
+        enabled_series.append(
+            ema_series_map.get("ema20")
+        )
+
+    if USE_EMA_50 == "Y":
+        enabled_series.append(
+            ema_series_map.get("ema50")
+        )
+
+    for period in periods:
+
+        period["ema_alignment_direction"] = None
+        period["ema_alignment_count"] = 0
+
+        period["ema_bullish_alignment_count"] = 0
+        period["ema_bearish_alignment_count"] = 0
+
+    if len(enabled_series) < 2:
+        return periods
+
+    bullish_count = 0
+    bearish_count = 0
+
+    for i, period in enumerate(periods):
+
+        values = []
+
+        valid = True
+
+        for series in enabled_series:
+
+            if series is None or i >= len(series):
+                valid = False
+                break
+
+            value = series.iloc[i]
+
+            if pd.isna(value):
+                valid = False
+                break
+
+            try:
+                values.append(float(value))
+            except (TypeError, ValueError):
+                valid = False
+                break
+
+        if not valid:
+
+            bullish_count = 0
+            bearish_count = 0
+
+            continue
+
+        bullish = all(
+            values[j] > values[j + 1]
+            for j in range(len(values) - 1)
+        )
+
+        bearish = all(
+            values[j] < values[j + 1]
+            for j in range(len(values) - 1)
+        )
+
+        if bullish:
+
+            bullish_count += 1
+            bearish_count = 0
+
+            period["ema_alignment_direction"] = "bullish"
+            period["ema_alignment_count"] = bullish_count
+            period["ema_bullish_alignment_count"] = bullish_count
+            period["ema_bearish_alignment_count"] = 0
+
+        elif bearish:
+
+            bearish_count += 1
+            bullish_count = 0
+
+            period["ema_alignment_direction"] = "bearish"
+            period["ema_alignment_count"] = bearish_count
+            period["ema_bearish_alignment_count"] = bearish_count
+            period["ema_bullish_alignment_count"] = 0
+
+        else:
+
+            bullish_count = 0
+            bearish_count = 0
+
+            period["ema_alignment_direction"] = None
+            period["ema_alignment_count"] = 0
+            period["ema_bullish_alignment_count"] = 0
+            period["ema_bearish_alignment_count"] = 0
+
+    return periods
+
+
+# =========================================================
 # EMA 복수 조합 골든크로스 + 데드크로스
 # =========================================================
 
@@ -1629,6 +1739,20 @@ def analyze_previous_current_pattern(periods):
             ),
             "ema_bullish_alignment": period.get(
                 "ema_bullish_alignment", False
+            ),
+
+            # EMA 정배열 / 역배열 카운팅 전달
+            "ema_alignment_direction": period.get(
+                "ema_alignment_direction"
+            ),
+            "ema_alignment_count": period.get(
+                "ema_alignment_count", 0
+            ),
+            "ema_bullish_alignment_count": period.get(
+                "ema_bullish_alignment_count", 0
+            ),
+            "ema_bearish_alignment_count": period.get(
+                "ema_bearish_alignment_count", 0
             )
         }
 
@@ -1818,6 +1942,10 @@ def analyze_signal_candles(market, price, timeframe):
         "ema20": None,
         "ema50": None,
         "ema_alignment": False,
+        "ema_alignment_direction": None,
+        "ema_alignment_count": 0,
+        "ema_bullish_alignment_count": 0,
+        "ema_bearish_alignment_count": 0,
         "realtime_below_ema5": False
     }
 
@@ -1883,6 +2011,17 @@ def analyze_signal_candles(market, price, timeframe):
     ema20_series = calculate_ema(df["close"], EMA_SLOW_PERIOD)
     ema50_series = calculate_ema(df["close"], EMA_LONG_PERIOD)
 
+    # 전체 캔들의 EMA 배열 카운팅 계산
+    periods = apply_ema_alignment_counters(
+        periods,
+        {
+            "ema5": ema5_series,
+            "ema10": ema10_series,
+            "ema20": ema20_series,
+            "ema50": ema50_series
+        }
+    )
+
     def latest_ema(series):
 
         if len(series) == 0:
@@ -1929,6 +2068,24 @@ def analyze_signal_candles(market, price, timeframe):
     else:
         ema_alignment = check_ema_alignment_values(enabled_emas)
 
+    latest_period = periods[-1]
+
+    ema_alignment_direction = latest_period.get(
+        "ema_alignment_direction"
+    )
+
+    ema_alignment_count = latest_period.get(
+        "ema_alignment_count", 0
+    )
+
+    ema_bullish_alignment_count = latest_period.get(
+        "ema_bullish_alignment_count", 0
+    )
+
+    ema_bearish_alignment_count = latest_period.get(
+        "ema_bearish_alignment_count", 0
+    )
+
     pattern_info = analyze_previous_current_pattern(periods)
 
     last_three = pattern_info["last_three_patterns"]
@@ -1940,6 +2097,22 @@ def analyze_signal_candles(market, price, timeframe):
         item["change"] = period.get("change")
         item["active"] = period.get("active", False)
         item["trade_value"] = period.get("trade_value")
+
+        item["ema_alignment_direction"] = period.get(
+            "ema_alignment_direction"
+        )
+
+        item["ema_alignment_count"] = period.get(
+            "ema_alignment_count", 0
+        )
+
+        item["ema_bullish_alignment_count"] = period.get(
+            "ema_bullish_alignment_count", 0
+        )
+
+        item["ema_bearish_alignment_count"] = period.get(
+            "ema_bearish_alignment_count", 0
+        )
 
         # 빠른 EMA × 느린 EMA 조합별 크로스 결과 전달
         for fast_period in EMA_CROSS_FAST_PERIODS:
@@ -2007,6 +2180,10 @@ def analyze_signal_candles(market, price, timeframe):
         "ema20": ema20,
         "ema50": ema50,
         "ema_alignment": ema_alignment,
+        "ema_alignment_direction": ema_alignment_direction,
+        "ema_alignment_count": ema_alignment_count,
+        "ema_bullish_alignment_count": ema_bullish_alignment_count,
+        "ema_bearish_alignment_count": ema_bearish_alignment_count,
         "realtime_below_ema5": False
     }
 
@@ -2591,6 +2768,10 @@ def update_upbit():
                     "ema20": None,
                     "ema50": None,
                     "ema_alignment": False,
+                    "ema_alignment_direction": None,
+                    "ema_alignment_count": 0,
+                    "ema_bullish_alignment_count": 0,
+                    "ema_bearish_alignment_count": 0,
                     "realtime_below_ema5": False
                 }
 
@@ -3089,7 +3270,11 @@ def analyze_okx_btc_timeframe(df, timeframe, current_price=None):
         "ema5": None,
         "ema10": None,
         "ema20": None,
-        "ema50": None
+        "ema50": None,
+        "ema_alignment_direction": None,
+        "ema_alignment_count": 0,
+        "ema_bullish_alignment_count": 0,
+        "ema_bearish_alignment_count": 0
     }
 
     if df is None or df.empty:
@@ -3134,6 +3319,22 @@ def analyze_okx_btc_timeframe(df, timeframe, current_price=None):
     for period in periods:
         period["rsi"] = rsi_map.get(period["start"])
 
+    # BTC 전체 캔들 EMA 배열 카운팅
+    ema5_series = calculate_ema(df["close"], EMA_FAST_PERIOD)
+    ema10_series = calculate_ema(df["close"], EMA_MIDDLE_PERIOD)
+    ema20_series = calculate_ema(df["close"], EMA_SLOW_PERIOD)
+    ema50_series = calculate_ema(df["close"], EMA_LONG_PERIOD)
+
+    periods = apply_ema_alignment_counters(
+        periods,
+        {
+            "ema5": ema5_series,
+            "ema10": ema10_series,
+            "ema20": ema20_series,
+            "ema50": ema50_series
+        }
+    )
+
     pattern_info = analyze_previous_current_pattern(periods)
 
     last_patterns = pattern_info["last_three_patterns"]
@@ -3145,6 +3346,22 @@ def analyze_okx_btc_timeframe(df, timeframe, current_price=None):
         item["change"] = period.get("change")
         item["active"] = period.get("active", False)
         item["trade_value"] = period.get("trade_value")
+
+        item["ema_alignment_direction"] = period.get(
+            "ema_alignment_direction"
+        )
+
+        item["ema_alignment_count"] = period.get(
+            "ema_alignment_count", 0
+        )
+
+        item["ema_bullish_alignment_count"] = period.get(
+            "ema_bullish_alignment_count", 0
+        )
+
+        item["ema_bearish_alignment_count"] = period.get(
+            "ema_bearish_alignment_count", 0
+        )
 
         # 빠른 EMA × 느린 EMA 조합별 결과 전달
         for fast_period in EMA_CROSS_FAST_PERIODS:
@@ -3189,6 +3406,8 @@ def analyze_okx_btc_timeframe(df, timeframe, current_price=None):
 
         return float(series.iloc[-1])
 
+    latest_period = periods[-1]
+
     recent_rsi = [
         p.get("rsi")
         for p in periods[-DISPLAY_CANDLE_COUNT:]
@@ -3202,7 +3421,19 @@ def analyze_okx_btc_timeframe(df, timeframe, current_price=None):
         "ema5": latest_ema(EMA_FAST_PERIOD),
         "ema10": latest_ema(EMA_MIDDLE_PERIOD),
         "ema20": latest_ema(EMA_SLOW_PERIOD),
-        "ema50": latest_ema(EMA_LONG_PERIOD)
+        "ema50": latest_ema(EMA_LONG_PERIOD),
+        "ema_alignment_direction": latest_period.get(
+            "ema_alignment_direction"
+        ),
+        "ema_alignment_count": latest_period.get(
+            "ema_alignment_count", 0
+        ),
+        "ema_bullish_alignment_count": latest_period.get(
+            "ema_bullish_alignment_count", 0
+        ),
+        "ema_bearish_alignment_count": latest_period.get(
+            "ema_bearish_alignment_count", 0
+        )
     }
 
 
@@ -3335,7 +3566,11 @@ def update_okx_btc():
                 "ema5": None,
                 "ema10": None,
                 "ema20": None,
-                "ema50": None
+                "ema50": None,
+                "ema_alignment_direction": None,
+                "ema_alignment_count": 0,
+                "ema_bullish_alignment_count": 0,
+                "ema_bearish_alignment_count": 0
             }
 
     latest_btc_daily_change = calculate_btc_daily_change(
@@ -3731,6 +3966,42 @@ def ema_cross_candle_html(item):
 
 
 # =========================================================
+# EMA 배열 카운팅 캔들 배지
+# =========================================================
+
+def candle_alignment_badge_html(item):
+
+    direction = item.get("ema_alignment_direction")
+    count = item.get("ema_alignment_count", 0)
+
+    try:
+        count = int(count)
+    except (TypeError, ValueError):
+        return ""
+
+    if not 1 <= count <= ALIGNMENT_SIGNAL_MAX_CANDLES:
+        return ""
+
+    if direction == "bullish":
+
+        return (
+            '<span class="candle-alignment-count candle-alignment-bullish">'
+            f'정배열 {count}/{ALIGNMENT_SIGNAL_MAX_CANDLES}'
+            '</span>'
+        )
+
+    if direction == "bearish":
+
+        return (
+            '<span class="candle-alignment-count candle-alignment-bearish">'
+            f'역배열 {count}/{ALIGNMENT_SIGNAL_MAX_CANDLES}'
+            '</span>'
+        )
+
+    return ""
+
+
+# =========================================================
 # 최근 캔들 표시
 # =========================================================
 
@@ -3773,12 +4044,15 @@ def last_three_pattern_html(row, trade_currency="원"):
         if i == len(visible_items) - 1 and item.get("active"):
             live_html = '<span class="candle-live">진행</span>'
 
+        alignment_html = candle_alignment_badge_html(item)
+
         label = f"""
         <div class="candle-date">{date_label}</div>
         <div class="candle-time">
             {time_label}
             {live_html}
         </div>
+        {alignment_html}
         """
 
         candle_html = current_pattern_html(
@@ -3909,6 +4183,18 @@ def make_display_row(row, analysis):
         "ema10": analysis.get("ema10"),
         "ema20": analysis.get("ema20"),
         "ema50": analysis.get("ema50"),
+        "ema_alignment_direction": analysis.get(
+            "ema_alignment_direction"
+        ),
+        "ema_alignment_count": analysis.get(
+            "ema_alignment_count", 0
+        ),
+        "ema_bullish_alignment_count": analysis.get(
+            "ema_bullish_alignment_count", 0
+        ),
+        "ema_bearish_alignment_count": analysis.get(
+            "ema_bearish_alignment_count", 0
+        ),
         "rsi_values": analysis.get("rsi_values", [])
     })
 
@@ -4032,6 +4318,15 @@ def btc_html():
             "💲"
         )
 
+        btc_alignment_badge = get_ema_alignment_badge({
+            "ema_alignment_direction": analysis.get(
+                "ema_alignment_direction"
+            ),
+            "ema_alignment_count": analysis.get(
+                "ema_alignment_count", 0
+            )
+        })
+
         timeframe_sections.append(
             f"""
             <div class="btc-candle-section">
@@ -4039,6 +4334,7 @@ def btc_html():
                 <div class="btc-candle-heading">
                     BTC 최근 {DISPLAY_CANDLE_COUNT}개 봉 ·
                     {get_timeframe_label(timeframe)} · RSI({RSI_PERIOD})
+                    {btc_alignment_badge}
                 </div>
 
                 {candle_html}
@@ -4963,6 +5259,32 @@ font-size:7px;
 font-weight:800;
 }
 
+/* 정배열 / 역배열 카운팅 표시 */
+
+.candle-alignment-count {
+display:inline-block;
+max-width:100%;
+margin-top:1px;
+padding:1px 3px;
+border-radius:3px;
+font-size:7px;
+font-weight:900;
+line-height:1.2;
+white-space:nowrap;
+}
+
+.candle-alignment-bullish {
+color:var(--green);
+background:rgba(56,217,150,.12);
+border:1px solid rgba(56,217,150,.4);
+}
+
+.candle-alignment-bearish {
+color:var(--red);
+background:rgba(255,101,117,.12);
+border:1px solid rgba(255,101,117,.4);
+}
+
 .three-candle-pattern {
 width:100%;
 height:100%;
@@ -5210,13 +5532,6 @@ white-space:nowrap;
 }
 
 /* EMA 배열 배지 */
-
-.signal-identity {
-display:flex;
-align-items:center;
-gap:8px;
-flex-wrap:wrap;
-}
 
 .ema-alignment-badge {
 display:inline-flex;
@@ -5890,6 +6205,11 @@ margin:0;
 .candle-date,
 .candle-time {font-size:7px;}
 
+.candle-alignment-count {
+font-size:6px;
+padding:1px 2px;
+}
+
 .three-candle-pattern .pattern-box {min-width:0;}
 
 .three-candle-pattern .pattern-name {
@@ -6015,6 +6335,11 @@ row-gap:3px;
 
 .candle-date,
 .candle-time {font-size:6px;}
+
+.candle-alignment-count {
+font-size:5px;
+padding:1px;
+}
 
 .three-candle-pattern .pattern-box {min-width:0;}
 .three-candle-pattern .pattern-name {font-size:6px;}
@@ -6349,7 +6674,24 @@ def startup():
     )
 
     log.info(
-        "기존 EMA 정배열 연속 카운팅 기능 삭제 상태 유지"
+        "EMA 정배열 / 역배열 카운팅 기능 사용 | 최대 표시 캔들=%s",
+        ALIGNMENT_SIGNAL_MAX_CANDLES
+    )
+
+    log.info(
+        "EMA 배열 카운팅은 활성화된 모든 EMA의 배열이 완성된 첫 캔들을 1로 계산"
+    )
+
+    log.info(
+        "EMA 배열이 깨지거나 반대 배열로 바뀌면 기존 카운팅 종료 후 새로 시작"
+    )
+
+    log.info(
+        "EMA 배열 카운팅은 정배열과 역배열을 각각 독립적으로 계산"
+    )
+
+    log.info(
+        "EMA 배열 카운팅은 최대 설정 캔들까지만 화면에 표시"
     )
 
     log.info(
