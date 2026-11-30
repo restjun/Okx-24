@@ -38,7 +38,7 @@ UTC = ZoneInfo("UTC")
 # 사용자 설정
 # =========================================================
 
-TOP_N = 10
+TOP_N = 20
 SHOW_TOP_LIST = "N"
 UPDATE_MINUTES = 1
 
@@ -59,8 +59,8 @@ MAX_RETRIES = 20
 # =========================================================
 
 USE_TIMEFRAME_15M = "N"
-USE_TIMEFRAME_1H = "N"
-USE_TIMEFRAME_4H = "Y"
+USE_TIMEFRAME_1H = "Y"
+USE_TIMEFRAME_4H = "N"
 USE_TIMEFRAME_1D = "N"
 
 TIMEFRAME_LABEL = {
@@ -135,7 +135,7 @@ USE_EMA_BEARISH_ALIGNMENT = "Y"
 EMA_CROSS_FAST_PERIODS = [1]
 
 # 느린 EMA를 여러 개 설정할 수 있습니다.
-EMA_CROSS_SLOW_PERIODS = [20,50]
+EMA_CROSS_SLOW_PERIODS = [50]
 
 # 빠른 EMA와 느린 EMA의 모든 조합을 각각 계산합니다.
 # 예: EMA1-25, EMA1-50, EMA5-25, EMA5-50 등
