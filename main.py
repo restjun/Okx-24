@@ -38,7 +38,7 @@ UTC = ZoneInfo("UTC")
 # 사용자 설정
 # =========================================================
 
-TOP_N = 30
+TOP_N = 50
 SHOW_TOP_LIST = "N"
 UPDATE_MINUTES = 1
 
@@ -114,14 +114,14 @@ RSI_CHECK_CANDLES = 14
 # EMA 설정
 # =========================================================
 
-EMA_FAST_PERIOD = 1
+EMA_FAST_PERIOD = 10
 EMA_MIDDLE_PERIOD = 20
 EMA_SLOW_PERIOD = 50
 EMA_LONG_PERIOD = 200
 
 USE_EMA_5 = "Y"
 USE_EMA_10 = "Y"
-USE_EMA_20 = "N"
+USE_EMA_20 = "Y"
 USE_EMA_50 = "N"
 
 USE_EMA_BULLISH_ALIGNMENT = "Y"
@@ -136,7 +136,7 @@ USE_EMA_BEARISH_ALIGNMENT = "N"
 EMA_CROSS_FAST_PERIODS = [1]
 
 # 느린 EMA를 여러 개 설정할 수 있습니다.
-EMA_CROSS_SLOW_PERIODS = [20,50,200]
+EMA_CROSS_SLOW_PERIODS = [10,20,50]
 
 # 빠른 EMA와 느린 EMA의 모든 조합을 각각 계산합니다.
 # 예: EMA1-25, EMA1-50, EMA5-25, EMA5-50 등
@@ -162,7 +162,7 @@ VOLUME_CANDLE_COUNT = 73
 
 USE_SIGNAL_DAILY_CHANGE = "Y"
 USE_SIGNAL_RSI_RANGE = "N"
-USE_SIGNAL_EMA_ALIGNMENT = "N"
+USE_SIGNAL_EMA_ALIGNMENT = "Y"
 USE_SIGNAL_EMA_BEARISH_BULLISH = "Y"
 
 USE_SIGNAL_VOLUME_COMPARE = "N"
