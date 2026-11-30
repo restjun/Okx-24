@@ -135,7 +135,7 @@ USE_EMA_BEARISH_ALIGNMENT = "N"
 EMA_CROSS_FAST_PERIODS = [1]
 
 # 느린 EMA를 여러 개 설정할 수 있습니다.
-EMA_CROSS_SLOW_PERIODS = [10
+EMA_CROSS_SLOW_PERIODS = [10]
 
 # 빠른 EMA와 느린 EMA의 모든 조합을 각각 계산합니다.
 # 예: EMA1-25, EMA1-50, EMA5-25, EMA5-50 등
