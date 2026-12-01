@@ -133,7 +133,7 @@ USE_EMA_BEARISH_ALIGNMENT = "Y"
 
 # 정배열 또는 역배열이 완성된 첫 캔들을 1로 계산합니다.
 # 설정한 캔들 수까지만 카운팅을 표시합니다.
-# 30으로 설정하면 1~30까지 표시하고 31부터 표시하지 않습니다.
+# 20으로 설정하면 1~20까지 통과하고 21부터 SIGNAL에서 제외합니다.
 
 ALIGNMENT_SIGNAL_MAX_CANDLES = 20
 
@@ -142,14 +142,9 @@ ALIGNMENT_SIGNAL_MAX_CANDLES = 20
 # EMA 크로스 복수 설정
 # =========================================================
 
-# 빠른 EMA를 여러 개 설정할 수 있습니다.
 EMA_CROSS_FAST_PERIODS = [10]
 
-# 느린 EMA를 여러 개 설정할 수 있습니다.
 EMA_CROSS_SLOW_PERIODS = [1]
-
-# 빠른 EMA와 느린 EMA의 모든 조합을 각각 계산합니다.
-# 예: EMA1-25, EMA1-50, EMA5-25, EMA5-50 등
 
 DISPLAY_CANDLE_COUNT = 6
 
@@ -176,6 +171,16 @@ USE_SIGNAL_EMA_ALIGNMENT = "Y"
 USE_SIGNAL_EMA_BEARISH_BULLISH = "Y"
 
 USE_SIGNAL_VOLUME_COMPARE = "N"
+
+# EMA 배열 카운팅 체크리스트 표시 여부
+# Y = 표시
+# N = 숨김
+#
+# 주의:
+# 이 설정은 체크리스트 화면 표시 여부만 제어합니다.
+# 카운팅 초과 시 SIGNAL에서 제외하는 기능에는 영향을 주지 않습니다.
+
+USE_SIGNAL_EMA_ALIGNMENT_COUNT_CHECKLIST = "Y"
 
 SHOW_SIGNAL_CHECKLIST = "N"
 
@@ -1189,7 +1194,6 @@ def apply_ema_bullish_cross_signals(periods, close_series):
     if not periods or close_series is None:
         return periods
 
-    # 빠른 EMA별 계산 결과를 저장합니다.
     fast_ema_map = {
         fast_period: calculate_ema(
             close_series,
@@ -1198,7 +1202,6 @@ def apply_ema_bullish_cross_signals(periods, close_series):
         for fast_period in EMA_CROSS_FAST_PERIODS
     }
 
-    # 느린 EMA별 계산 결과를 저장합니다.
     slow_ema_map = {
         slow_period: calculate_ema(
             close_series,
@@ -1207,7 +1210,6 @@ def apply_ema_bullish_cross_signals(periods, close_series):
         for slow_period in EMA_CROSS_SLOW_PERIODS
     }
 
-    # 각 빠른 EMA와 느린 EMA 조합을 독립적으로 계산합니다.
     for fast_period in EMA_CROSS_FAST_PERIODS:
 
         ema_fast = fast_ema_map[fast_period]
@@ -1302,8 +1304,6 @@ def apply_ema_bullish_cross_signals(periods, close_series):
                         and golden_cross
                     )
 
-    # 기존 단일 EMA1/EMA50 키를 사용하던 부분과의 호환성을 유지합니다.
-    # EMA1-50 조합이 설정된 경우 해당 조합을 기존 키에도 연결합니다.
     if (
         EMA_CROSS_FAST_PERIODS
         and 50 in EMA_CROSS_SLOW_PERIODS
@@ -1741,7 +1741,6 @@ def analyze_previous_current_pattern(periods):
                 "ema_bullish_alignment", False
             ),
 
-            # EMA 정배열 / 역배열 카운팅 전달
             "ema_alignment_direction": period.get(
                 "ema_alignment_direction"
             ),
@@ -1756,7 +1755,6 @@ def analyze_previous_current_pattern(periods):
             )
         }
 
-        # 빠른 EMA × 느린 EMA의 모든 조합 결과 전달
         for fast_period in EMA_CROSS_FAST_PERIODS:
 
             for slow_period in EMA_CROSS_SLOW_PERIODS:
@@ -2011,7 +2009,6 @@ def analyze_signal_candles(market, price, timeframe):
     ema20_series = calculate_ema(df["close"], EMA_SLOW_PERIOD)
     ema50_series = calculate_ema(df["close"], EMA_LONG_PERIOD)
 
-    # 전체 캔들의 EMA 배열 카운팅 계산
     periods = apply_ema_alignment_counters(
         periods,
         {
@@ -2114,7 +2111,6 @@ def analyze_signal_candles(market, price, timeframe):
             "ema_bearish_alignment_count", 0
         )
 
-        # 빠른 EMA × 느린 EMA 조합별 크로스 결과 전달
         for fast_period in EMA_CROSS_FAST_PERIODS:
 
             for slow_period in EMA_CROSS_SLOW_PERIODS:
@@ -2395,9 +2391,51 @@ def get_signal_condition_checks(row, analysis=None):
         except (TypeError, ValueError):
             checks["ema_alignment"] = None
 
-    candles = analysis.get("last_three_patterns")
+    # -----------------------------------------------------
+    # EMA 배열 카운팅 조건
+    # -----------------------------------------------------
+    # 정배열 / 역배열 카운팅이 1~최대 설정 캔들 이내여야 통과합니다.
+    # 최대 설정 캔들을 초과하면 SIGNAL에서 제외합니다.
+    #
+    # 예: 최대 20
+    # 1~20 = 통과
+    # 21 이상 = 미통과
+    #
+    # 정배열 / 역배열 사용 설정도 함께 확인합니다.
+
+    alignment_direction = analysis.get(
+        "ema_alignment_direction"
+    )
+
+    alignment_count = analysis.get(
+        "ema_alignment_count", 0
+    )
+
+    try:
+        alignment_count = int(alignment_count)
+    except (TypeError, ValueError):
+        alignment_count = 0
+
+    direction_enabled = (
+        (
+            alignment_direction == "bullish"
+            and USE_EMA_BULLISH_ALIGNMENT == "Y"
+        )
+        or
+        (
+            alignment_direction == "bearish"
+            and USE_EMA_BEARISH_ALIGNMENT == "Y"
+        )
+    )
+
+    checks["ema_alignment_count"] = bool(
+        direction_enabled
+        and 1 <= alignment_count <= ALIGNMENT_SIGNAL_MAX_CANDLES
+    )
 
     # 빠른 EMA × 느린 EMA 각 조합별 크로스 여부 검사
+    candles = analysis.get("last_three_patterns")
+
     pair_cross_results = []
 
     for fast_period in EMA_CROSS_FAST_PERIODS:
@@ -2425,7 +2463,6 @@ def get_signal_condition_checks(row, analysis=None):
                 checks[check_key]
             )
 
-    # 12개 조합 중 하나라도 실제 골든크로스가 발생하면 통과
     if not candles:
         checks["ema_bullish_candle"] = None
 
@@ -2453,7 +2490,11 @@ def get_signal_condition_keys():
         keys.append("rsi_range")
 
     if USE_SIGNAL_EMA_ALIGNMENT == "Y":
+
         keys.append("ema_alignment")
+
+        # EMA 배열 조건 사용 시 카운팅 조건도 필수 검사
+        keys.append("ema_alignment_count")
 
     if USE_SIGNAL_EMA_BEARISH_BULLISH == "Y":
         keys.append("ema_bullish_candle")
@@ -2549,6 +2590,7 @@ def signal_checklist_html(row, timeframe, analysis):
     ])
 
     if ema_enabled:
+
         checklist_items.append(
             (
                 "ema_alignment",
@@ -2556,6 +2598,23 @@ def signal_checklist_html(row, timeframe, analysis):
                 USE_SIGNAL_EMA_ALIGNMENT
             )
         )
+
+        # EMA 배열 카운팅 체크리스트 표시 여부
+        # Y이면 표시하고 N이면 숨깁니다.
+        # 실제 SIGNAL 카운팅 검사는 별도로 항상 수행됩니다.
+
+        if USE_SIGNAL_EMA_ALIGNMENT_COUNT_CHECKLIST == "Y":
+
+            checklist_items.append(
+                (
+                    "ema_alignment_count",
+                    (
+                        f"EMA 배열 카운팅 "
+                        f"1~{ALIGNMENT_SIGNAL_MAX_CANDLES}"
+                    ),
+                    USE_SIGNAL_EMA_ALIGNMENT
+                )
+            )
 
     # 빠른 EMA × 느린 EMA 조합별 체크리스트
     for fast_period in EMA_CROSS_FAST_PERIODS:
@@ -2824,8 +2883,13 @@ def update_upbit():
         )
 
     if USE_SIGNAL_EMA_ALIGNMENT == "Y":
+
         active_condition_names.append(
             get_ema_condition_text()
+        )
+
+        active_condition_names.append(
+            f"EMA 배열 카운팅 1~{ALIGNMENT_SIGNAL_MAX_CANDLES}"
         )
 
     if USE_SIGNAL_EMA_BEARISH_BULLISH == "Y":
@@ -3319,7 +3383,6 @@ def analyze_okx_btc_timeframe(df, timeframe, current_price=None):
     for period in periods:
         period["rsi"] = rsi_map.get(period["start"])
 
-    # BTC 전체 캔들 EMA 배열 카운팅
     ema5_series = calculate_ema(df["close"], EMA_FAST_PERIOD)
     ema10_series = calculate_ema(df["close"], EMA_MIDDLE_PERIOD)
     ema20_series = calculate_ema(df["close"], EMA_SLOW_PERIOD)
@@ -3363,7 +3426,6 @@ def analyze_okx_btc_timeframe(df, timeframe, current_price=None):
             "ema_bearish_alignment_count", 0
         )
 
-        # 빠른 EMA × 느린 EMA 조합별 결과 전달
         for fast_period in EMA_CROSS_FAST_PERIODS:
 
             for slow_period in EMA_CROSS_SLOW_PERIODS:
@@ -4075,7 +4137,6 @@ def last_three_pattern_html(row, trade_currency="원"):
 
         card_classes = []
 
-        # 12개 조합 중 하나라도 골든크로스 발생 시 노란색
         ema_cross_active = any(
             item.get(
                 f"ema_golden_cross_{fast_period}_{slow_period}",
@@ -4085,7 +4146,6 @@ def last_three_pattern_html(row, trade_currency="원"):
             for slow_period in EMA_CROSS_SLOW_PERIODS
         )
 
-        # 12개 조합 중 하나라도 데드크로스 발생 시 빨간색
         ema_death_cross_active = any(
             item.get(
                 f"ema_death_cross_{fast_period}_{slow_period}",
@@ -4095,7 +4155,6 @@ def last_three_pattern_html(row, trade_currency="원"):
             for slow_period in EMA_CROSS_SLOW_PERIODS
         )
 
-        # 12개 조합 중 하나라도 진행 상태이면 진행 강조
         ema_progress_active = any(
             item.get(
                 f"ema_golden_cross_progress_{fast_period}_{slow_period}",
@@ -4537,8 +4596,13 @@ def signal_section():
         )
 
     if USE_SIGNAL_EMA_ALIGNMENT == "Y":
+
         active_conditions.append(
             get_ema_condition_text()
+        )
+
+        active_conditions.append(
+            f"EMA 배열 카운팅 1~{ALIGNMENT_SIGNAL_MAX_CANDLES}"
         )
 
     if USE_SIGNAL_EMA_BEARISH_BULLISH == "Y":
@@ -6591,6 +6655,20 @@ def startup():
     )
 
     log.info(
+        "SIGNAL EMA 배열 카운팅 최대 허용 캔들=%s",
+        ALIGNMENT_SIGNAL_MAX_CANDLES
+    )
+
+    log.info(
+        "SIGNAL EMA 배열 카운팅 조건은 EMA 배열 조건 활성화 시 함께 검사"
+    )
+
+    log.info(
+        "SIGNAL EMA 배열 카운팅 체크리스트 표시 여부=%s",
+        USE_SIGNAL_EMA_ALIGNMENT_COUNT_CHECKLIST
+    )
+
+    log.info(
         "SIGNAL EMA 실제 상향 크로스 조건 사용 여부=%s",
         USE_SIGNAL_EMA_BEARISH_BULLISH
     )
@@ -6692,6 +6770,10 @@ def startup():
 
     log.info(
         "EMA 배열 카운팅은 최대 설정 캔들까지만 화면에 표시"
+    )
+
+    log.info(
+        "EMA 배열 카운팅이 최대 설정 캔들을 초과하면 SIGNAL 조건에서 제외"
     )
 
     log.info(
