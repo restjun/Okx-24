@@ -135,16 +135,16 @@ USE_EMA_BEARISH_ALIGNMENT = "Y"
 # 설정한 캔들 수까지만 카운팅을 표시합니다.
 # 20으로 설정하면 1~20까지 통과하고 21부터 SIGNAL에서 제외합니다.
 
-ALIGNMENT_SIGNAL_MAX_CANDLES = 20
+ALIGNMENT_SIGNAL_MAX_CANDLES = 30
 
 
 # =========================================================
 # EMA 크로스 복수 설정
 # =========================================================
 
-EMA_CROSS_FAST_PERIODS = [10]
+EMA_CROSS_FAST_PERIODS = [1]
 
-EMA_CROSS_SLOW_PERIODS = [1]
+EMA_CROSS_SLOW_PERIODS = [10]
 
 DISPLAY_CANDLE_COUNT = 6
 
