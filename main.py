@@ -59,9 +59,9 @@ MAX_RETRIES = 20
 # =========================================================
 
 USE_TIMEFRAME_15M = "Y"
-USE_TIMEFRAME_1H = "Y"
-USE_TIMEFRAME_4H = "Y"
-USE_TIMEFRAME_1D = "Y"
+USE_TIMEFRAME_1H = "N"
+USE_TIMEFRAME_4H = "N"
+USE_TIMEFRAME_1D = "N"
 
 TIMEFRAME_LABEL = {
     "15m": "15분",
@@ -131,7 +131,7 @@ USE_EMA_BEARISH_ALIGNMENT = "Y"
 # EMA 정배열 / 역배열 카운팅 설정
 # =========================================================
 
-ALIGNMENT_SIGNAL_MAX_CANDLES = 20
+ALIGNMENT_SIGNAL_MAX_CANDLES = 30
 
 
 # =========================================================
