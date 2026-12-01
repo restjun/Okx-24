@@ -4137,6 +4137,26 @@ def last_three_pattern_html(row, trade_currency="원"):
 
         card_classes = []
 
+        # -------------------------------------------------
+        # EMA 정배열 / 역배열 카드 배경색
+        # 정배열 = 녹색
+        # 역배열 = 노란색
+        # -------------------------------------------------
+
+        alignment_direction = item.get(
+            "ema_alignment_direction"
+        )
+
+        if alignment_direction == "bullish":
+            card_classes.append(
+                "ema-bullish-alignment-card"
+            )
+
+        elif alignment_direction == "bearish":
+            card_classes.append(
+                "ema-bearish-alignment-card"
+            )
+
         ema_cross_active = any(
             item.get(
                 f"ema_golden_cross_{fast_period}_{slow_period}",
@@ -5154,6 +5174,36 @@ border-width:2px;
 box-shadow:inset 0 0 0 1px rgba(232,197,110,.28),0 0 10px rgba(232,197,110,.30);
 }
 
+/* EMA 정배열 카드 - 녹색 */
+
+.three-candle-item.ema-bullish-alignment-card {
+background:rgba(56,217,150,.22);
+border:1px solid var(--green);
+box-shadow:
+    inset 0 0 0 1px rgba(56,217,150,.20),
+    0 0 8px rgba(56,217,150,.22);
+}
+
+.three-candle-item.ema-bullish-alignment-card .candle-date,
+.three-candle-item.ema-bullish-alignment-card .candle-time {
+color:var(--green);
+}
+
+/* EMA 역배열 카드 - 노란색 */
+
+.three-candle-item.ema-bearish-alignment-card {
+background:rgba(232,197,110,.22);
+border:1px solid var(--yellow);
+box-shadow:
+    inset 0 0 0 1px rgba(232,197,110,.20),
+    0 0 8px rgba(232,197,110,.22);
+}
+
+.three-candle-item.ema-bearish-alignment-card .candle-date,
+.three-candle-item.ema-bearish-alignment-card .candle-time {
+color:var(--yellow);
+}
+
 /* EMA 크로스 미니 캔들 */
 
 .candle-display-row {
@@ -5978,6 +6028,36 @@ box-shadow:
 .btc-candle-section .three-candle-item.ema-death-cross-card .candle-date,
 .btc-candle-section .three-candle-item.ema-death-cross-card .candle-time {
 color:var(--red);
+}
+
+/* BTC 정배열 카드 - 녹색 */
+
+.btc-candle-section .three-candle-item.ema-bullish-alignment-card {
+background:rgba(56,217,150,.22);
+border:1px solid var(--green);
+box-shadow:
+    inset 0 0 0 1px rgba(56,217,150,.20),
+    0 0 8px rgba(56,217,150,.22);
+}
+
+.btc-candle-section .three-candle-item.ema-bullish-alignment-card .candle-date,
+.btc-candle-section .three-candle-item.ema-bullish-alignment-card .candle-time {
+color:var(--green);
+}
+
+/* BTC 역배열 카드 - 노란색 */
+
+.btc-candle-section .three-candle-item.ema-bearish-alignment-card {
+background:rgba(232,197,110,.22);
+border:1px solid var(--yellow);
+box-shadow:
+    inset 0 0 0 1px rgba(232,197,110,.20),
+    0 0 8px rgba(232,197,110,.22);
+}
+
+.btc-candle-section .three-candle-item.ema-bearish-alignment-card .candle-date,
+.btc-candle-section .three-candle-item.ema-bearish-alignment-card .candle-time {
+color:var(--yellow);
 }
 
 /* SIGNAL */
