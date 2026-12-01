@@ -121,7 +121,7 @@ EMA_LONG_PERIOD = 200
 USE_EMA_5 = "Y"
 USE_EMA_10 = "Y"
 USE_EMA_20 = "Y"
-USE_EMA_50 = "Y"
+USE_EMA_50 = "N"
 
 USE_EMA_BULLISH_ALIGNMENT = "Y"
 USE_EMA_BEARISH_ALIGNMENT = "Y"
@@ -135,7 +135,7 @@ USE_EMA_BEARISH_ALIGNMENT = "Y"
 # 설정한 캔들 수까지만 카운팅을 표시합니다.
 # 20으로 설정하면 1~20까지 통과하고 21부터 SIGNAL에서 제외합니다.
 
-ALIGNMENT_SIGNAL_MAX_CANDLES = 20
+ALIGNMENT_SIGNAL_MAX_CANDLES = 30
 
 
 # =========================================================
