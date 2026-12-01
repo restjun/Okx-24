@@ -59,9 +59,9 @@ MAX_RETRIES = 20
 # =========================================================
 
 USE_TIMEFRAME_15M = "Y"
-USE_TIMEFRAME_1H = "N"
-USE_TIMEFRAME_4H = "N"
-USE_TIMEFRAME_1D = "N"
+USE_TIMEFRAME_1H = "Y"
+USE_TIMEFRAME_4H = "Y"
+USE_TIMEFRAME_1D = "Y"
 
 TIMEFRAME_LABEL = {
     "15m": "15분",
