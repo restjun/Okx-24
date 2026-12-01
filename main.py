@@ -131,7 +131,11 @@ USE_EMA_BEARISH_ALIGNMENT = "Y"
 # EMA 정배열 / 역배열 카운팅 설정
 # =========================================================
 
-ALIGNMENT_SIGNAL_MAX_CANDLES = 30
+# 정배열 또는 역배열이 완성된 첫 캔들을 1로 계산합니다.
+# 설정한 캔들 수까지만 카운팅을 표시합니다.
+# 20으로 설정하면 1~20까지 통과하고 21부터 SIGNAL에서 제외합니다.
+
+ALIGNMENT_SIGNAL_MAX_CANDLES = 20
 
 
 # =========================================================
@@ -167,6 +171,14 @@ USE_SIGNAL_EMA_ALIGNMENT = "Y"
 USE_SIGNAL_EMA_BEARISH_BULLISH = "Y"
 
 USE_SIGNAL_VOLUME_COMPARE = "N"
+
+# EMA 배열 카운팅 체크리스트 표시 여부
+# Y = 표시
+# N = 숨김
+#
+# 주의:
+# 이 설정은 체크리스트 화면 표시 여부만 제어합니다.
+# 카운팅 초과 시 SIGNAL에서 제외하는 기능에는 영향을 주지 않습니다.
 
 USE_SIGNAL_EMA_ALIGNMENT_COUNT_CHECKLIST = "Y"
 
@@ -2382,6 +2394,14 @@ def get_signal_condition_checks(row, analysis=None):
     # -----------------------------------------------------
     # EMA 배열 카운팅 조건
     # -----------------------------------------------------
+    # 정배열 / 역배열 카운팅이 1~최대 설정 캔들 이내여야 통과합니다.
+    # 최대 설정 캔들을 초과하면 SIGNAL에서 제외합니다.
+    #
+    # 예: 최대 20
+    # 1~20 = 통과
+    # 21 이상 = 미통과
+    #
+    # 정배열 / 역배열 사용 설정도 함께 확인합니다.
 
     alignment_direction = analysis.get(
         "ema_alignment_direction"
@@ -2414,7 +2434,6 @@ def get_signal_condition_checks(row, analysis=None):
     )
 
     # 빠른 EMA × 느린 EMA 각 조합별 크로스 여부 검사
-
     candles = analysis.get("last_three_patterns")
 
     pair_cross_results = []
@@ -2474,6 +2493,7 @@ def get_signal_condition_keys():
 
         keys.append("ema_alignment")
 
+        # EMA 배열 조건 사용 시 카운팅 조건도 필수 검사
         keys.append("ema_alignment_count")
 
     if USE_SIGNAL_EMA_BEARISH_BULLISH == "Y":
@@ -2579,6 +2599,10 @@ def signal_checklist_html(row, timeframe, analysis):
             )
         )
 
+        # EMA 배열 카운팅 체크리스트 표시 여부
+        # Y이면 표시하고 N이면 숨깁니다.
+        # 실제 SIGNAL 카운팅 검사는 별도로 항상 수행됩니다.
+
         if USE_SIGNAL_EMA_ALIGNMENT_COUNT_CHECKLIST == "Y":
 
             checklist_items.append(
@@ -2592,6 +2616,7 @@ def signal_checklist_html(row, timeframe, analysis):
                 )
             )
 
+    # 빠른 EMA × 느린 EMA 조합별 체크리스트
     for fast_period in EMA_CROSS_FAST_PERIODS:
 
         for slow_period in EMA_CROSS_SLOW_PERIODS:
@@ -4148,20 +4173,6 @@ def last_three_pattern_html(row, trade_currency="원"):
         if ema_progress_active:
             card_classes.append("ema-golden-cross-progress")
 
-        # =================================================
-        # EMA 정배열 / 역배열 캔들 배경 클래스 추가
-        # 정배열 = 녹색 배경
-        # 역배열 = 적색 배경
-        # =================================================
-
-        alignment_direction = item.get("ema_alignment_direction")
-
-        if alignment_direction == "bullish":
-            card_classes.append("ema-bullish-alignment-card")
-
-        elif alignment_direction == "bearish":
-            card_classes.append("ema-bearish-alignment-card")
-
         card_class = " ".join(card_classes)
 
         boxes.append(
@@ -5143,28 +5154,6 @@ border-width:2px;
 box-shadow:inset 0 0 0 1px rgba(232,197,110,.28),0 0 10px rgba(232,197,110,.30);
 }
 
-/* EMA 정배열 캔들 녹색 배경 */
-
-.three-candle-item.ema-bullish-alignment-card {
-background:rgba(56,217,150,.22);
-}
-
-.three-candle-item.ema-bullish-alignment-card .candle-date,
-.three-candle-item.ema-bullish-alignment-card .candle-time {
-color:var(--green);
-}
-
-/* EMA 역배열 캔들 적색 배경 */
-
-.three-candle-item.ema-bearish-alignment-card {
-background:rgba(255,101,117,.22);
-}
-
-.three-candle-item.ema-bearish-alignment-card .candle-date,
-.three-candle-item.ema-bearish-alignment-card .candle-time {
-color:var(--red);
-}
-
 /* EMA 크로스 미니 캔들 */
 
 .candle-display-row {
@@ -5969,8 +5958,8 @@ color:#b8c6d2;
 background:rgba(232,197,110,.22);
 border:1px solid var(--yellow);
 box-shadow:
-inset 0 0 0 1px rgba(232,197,110,.20),
-0 0 8px rgba(232,197,110,.22);
+    inset 0 0 0 1px rgba(232,197,110,.20),
+    0 0 8px rgba(232,197,110,.22);
 }
 
 .btc-candle-section .three-candle-item.ema-golden-cross-card .candle-date,
@@ -5982,33 +5971,12 @@ color:var(--yellow);
 background:rgba(255,101,117,.24);
 border:1px solid var(--red);
 box-shadow:
-inset 0 0 0 1px rgba(255,101,117,.22),
-0 0 8px rgba(255,101,117,.24);
+    inset 0 0 0 1px rgba(255,101,117,.22),
+    0 0 8px rgba(255,101,117,.24);
 }
 
 .btc-candle-section .three-candle-item.ema-death-cross-card .candle-date,
 .btc-candle-section .three-candle-item.ema-death-cross-card .candle-time {
-color:var(--red);
-}
-
-/* BTC 정배열 / 역배열 배경
-   BTC 전용 선택자가 기존 크로스 배경보다 우선 적용되도록 배치 */
-
-.btc-candle-section .three-candle-item.ema-bullish-alignment-card {
-background:rgba(56,217,150,.22);
-}
-
-.btc-candle-section .three-candle-item.ema-bearish-alignment-card {
-background:rgba(255,101,117,.22);
-}
-
-.btc-candle-section .three-candle-item.ema-bullish-alignment-card .candle-date,
-.btc-candle-section .three-candle-item.ema-bullish-alignment-card .candle-time {
-color:var(--green);
-}
-
-.btc-candle-section .three-candle-item.ema-bearish-alignment-card .candle-date,
-.btc-candle-section .three-candle-item.ema-bearish-alignment-card .candle-time {
 color:var(--red);
 }
 
@@ -6773,10 +6741,6 @@ def startup():
 
     log.info(
         "실제 EMA 골든크로스 발생 캔들은 노란색, 데드크로스 발생 캔들은 적색 강조"
-    )
-
-    log.info(
-        "EMA 정배열 캔들은 녹색 배경, 역배열 캔들은 적색 배경으로 표시"
     )
 
     log.info(
