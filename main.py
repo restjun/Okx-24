@@ -71,7 +71,7 @@ TIMEFRAME_LABEL = {
 }
 
 TIMEFRAME_MINUTES = {
-    "15m": 15,
+    "15m": 10,
     "1h": 60,
     "4h": 240,
     "1d": 1440
