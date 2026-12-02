@@ -39,7 +39,7 @@ UTC = ZoneInfo("UTC")
 # =========================================================
 
 TOP_N = 20
-SHOW_TOP_LIST = "N"
+SHOW_TOP_LIST = "Y"
 UPDATE_MINUTES = 1
 
 DAILY_CHANGE_MIN = 0.0
@@ -124,7 +124,7 @@ USE_EMA_20 = "Y"
 USE_EMA_50 = "Y"
 
 USE_EMA_BULLISH_ALIGNMENT = "Y"
-USE_EMA_BEARISH_ALIGNMENT = "Y"
+USE_EMA_BEARISH_ALIGNMENT = "N"
 
 
 # =========================================================
