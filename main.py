@@ -133,6 +133,7 @@ USE_EMA_BEARISH_ALIGNMENT = "N"
 
 ALIGNMENT_SIGNAL_MAX_CANDLES = 20
 
+
 # =========================================================
 # EMA 크로스 복수 설정
 # =========================================================
@@ -1217,17 +1218,20 @@ def apply_ema_bullish_cross_signals(periods, close_series):
                 f"ema_golden_cross_progress_{fast_period}_{slow_period}"
             )
 
+            death_progress_key = (
+                f"ema_death_cross_progress_{fast_period}_{slow_period}"
+            )
+
             alignment_key = (
                 f"ema_bullish_alignment_{fast_period}_{slow_period}"
             )
-
-            bullish_state = False
 
             for i, period in enumerate(periods):
 
                 period[cross_key] = False
                 period[death_cross_key] = False
                 period[progress_key] = False
+                period[death_progress_key] = False
                 period[alignment_key] = False
 
                 if i >= len(ema_fast) or i >= len(ema_slow):
@@ -1237,60 +1241,52 @@ def apply_ema_bullish_cross_signals(periods, close_series):
                 current_slow = ema_slow.iloc[i]
 
                 if pd.isna(current_fast) or pd.isna(current_slow):
-                    bullish_state = False
                     continue
 
                 current_fast = float(current_fast)
                 current_slow = float(current_slow)
 
-                if i == 0:
-                    continue
+                if i > 0:
 
-                previous_fast = ema_fast.iloc[i - 1]
-                previous_slow = ema_slow.iloc[i - 1]
+                    previous_fast = ema_fast.iloc[i - 1]
+                    previous_slow = ema_slow.iloc[i - 1]
 
-                if pd.isna(previous_fast) or pd.isna(previous_slow):
-                    bullish_state = False
-                    continue
+                    if (
+                        pd.notna(previous_fast)
+                        and pd.notna(previous_slow)
+                    ):
 
-                previous_fast = float(previous_fast)
-                previous_slow = float(previous_slow)
+                        previous_fast = float(previous_fast)
+                        previous_slow = float(previous_slow)
 
-                golden_cross = bool(
-                    previous_fast <= previous_slow
-                    and current_fast > current_slow
-                )
+                        golden_cross = bool(
+                            previous_fast <= previous_slow
+                            and current_fast > current_slow
+                        )
 
-                death_cross = bool(
-                    previous_fast >= previous_slow
-                    and current_fast < current_slow
-                )
+                        death_cross = bool(
+                            previous_fast >= previous_slow
+                            and current_fast < current_slow
+                        )
 
-                if golden_cross:
+                        if golden_cross:
+                            period[cross_key] = True
 
-                    bullish_state = True
+                        if death_cross:
+                            period[death_cross_key] = True
 
-                    period[cross_key] = True
-
-                elif death_cross:
-
-                    bullish_state = False
-
-                    period[death_cross_key] = True
-
-                elif current_fast <= current_slow:
-
-                    bullish_state = False
-
-                if bullish_state and current_fast > current_slow:
+                # EMA10이 EMA1 위에 있는 동안 골든크로스 진행 표시
+                if current_fast > current_slow:
 
                     period[alignment_key] = True
+                    period[progress_key] = True
 
-                    period[progress_key] = bool(
-                        period.get("active", False)
-                        and golden_cross
-                    )
+                # EMA10이 EMA1 아래에 있는 동안 데드크로스 진행 표시
+                elif current_fast < current_slow:
 
+                    period[death_progress_key] = True
+
+    # 기존 50 조합 호환 키 유지
     if (
         EMA_CROSS_FAST_PERIODS
         and 50 in EMA_CROSS_SLOW_PERIODS
@@ -1315,6 +1311,11 @@ def apply_ema_bullish_cross_signals(periods, close_series):
                 False
             )
 
+            period["ema_death_cross_progress"] = period.get(
+                f"ema_death_cross_progress_{legacy_fast_period}_50",
+                False
+            )
+
             period["ema_bullish_alignment"] = period.get(
                 f"ema_bullish_alignment_{legacy_fast_period}_50",
                 False
@@ -1332,6 +1333,11 @@ def apply_ema_bullish_cross_signals(periods, close_series):
 
             period["ema_golden_cross_progress_50"] = period.get(
                 f"ema_golden_cross_progress_{legacy_fast_period}_50",
+                False
+            )
+
+            period["ema_death_cross_progress_50"] = period.get(
+                f"ema_death_cross_progress_{legacy_fast_period}_50",
                 False
             )
 
@@ -1718,12 +1724,23 @@ def analyze_previous_current_pattern(periods):
             "active": period.get("active", False),
             "rsi": period.get("rsi"),
             "trade_value": period.get("trade_value"),
+
             "ema_golden_cross": period.get(
                 "ema_golden_cross", False
             ),
+
+            "ema_death_cross": period.get(
+                "ema_death_cross", False
+            ),
+
             "ema_golden_cross_progress": period.get(
                 "ema_golden_cross_progress", False
             ),
+
+            "ema_death_cross_progress": period.get(
+                "ema_death_cross_progress", False
+            ),
+
             "ema_bullish_alignment": period.get(
                 "ema_bullish_alignment", False
             ),
@@ -1731,12 +1748,15 @@ def analyze_previous_current_pattern(periods):
             "ema_alignment_direction": period.get(
                 "ema_alignment_direction"
             ),
+
             "ema_alignment_count": period.get(
                 "ema_alignment_count", 0
             ),
+
             "ema_bullish_alignment_count": period.get(
                 "ema_bullish_alignment_count", 0
             ),
+
             "ema_bearish_alignment_count": period.get(
                 "ema_bearish_alignment_count", 0
             )
@@ -1750,6 +1770,7 @@ def analyze_previous_current_pattern(periods):
                     "ema_golden_cross",
                     "ema_death_cross",
                     "ema_golden_cross_progress",
+                    "ema_death_cross_progress",
                     "ema_bullish_alignment"
                 ):
 
@@ -2106,6 +2127,7 @@ def analyze_signal_candles(market, price, timeframe):
                     "ema_golden_cross",
                     "ema_death_cross",
                     "ema_golden_cross_progress",
+                    "ema_death_cross_progress",
                     "ema_bullish_alignment"
                 ):
 
@@ -2125,6 +2147,10 @@ def analyze_signal_candles(market, price, timeframe):
 
         item["ema_golden_cross_progress"] = period.get(
             "ema_golden_cross_progress", False
+        )
+
+        item["ema_death_cross_progress"] = period.get(
+            "ema_death_cross_progress", False
         )
 
         item["ema_bullish_alignment"] = period.get(
@@ -2424,12 +2450,17 @@ def get_signal_condition_checks(row, analysis=None):
                 f"ema_golden_cross_{fast_period}_{slow_period}"
             )
 
+            death_cross_key = (
+                f"ema_death_cross_{fast_period}_{slow_period}"
+            )
+
             if not candles:
                 checks[check_key] = None
 
             else:
                 checks[check_key] = any(
                     candle.get(cross_key) is True
+                    or candle.get(death_cross_key) is True
                     for candle in candles
                 )
 
@@ -2594,7 +2625,8 @@ def signal_checklist_html(row, timeframe, analysis):
                     f"ema_cross_{fast_period}_{slow_period}",
                     (
                         f"최근 {DISPLAY_CANDLE_COUNT}개 봉 "
-                        f"EMA{fast_period} → EMA{slow_period} 상향 크로스"
+                        f"EMA{fast_period} ↔ EMA{slow_period} "
+                        f"골든/데드크로스 발생"
                     ),
                     USE_SIGNAL_EMA_BEARISH_BULLISH
                 )
@@ -2863,14 +2895,15 @@ def update_upbit():
     if USE_SIGNAL_EMA_BEARISH_BULLISH == "Y":
 
         cross_combinations = [
-            f"EMA{fast}→EMA{slow}"
+            f"EMA{fast}↔EMA{slow}"
             for fast in EMA_CROSS_FAST_PERIODS
             for slow in EMA_CROSS_SLOW_PERIODS
         ]
 
         active_condition_names.append(
             f"최근 {DISPLAY_CANDLE_COUNT}개 봉 중 "
-            f"실제 상향 크로스 1회 이상 ({', '.join(cross_combinations)})"
+            f"골든/데드크로스 실제 발생 1회 이상 "
+            f"({', '.join(cross_combinations)})"
         )
 
     if USE_SIGNAL_VOLUME_COMPARE == "Y":
@@ -3402,6 +3435,7 @@ def analyze_okx_btc_timeframe(df, timeframe, current_price=None):
                     "ema_golden_cross",
                     "ema_death_cross",
                     "ema_golden_cross_progress",
+                    "ema_death_cross_progress",
                     "ema_bullish_alignment"
                 ):
 
@@ -3421,6 +3455,10 @@ def analyze_okx_btc_timeframe(df, timeframe, current_price=None):
 
         item["ema_golden_cross_progress"] = period.get(
             "ema_golden_cross_progress", False
+        )
+
+        item["ema_death_cross_progress"] = period.get(
+            "ema_death_cross_progress", False
         )
 
         item["ema_bullish_alignment"] = period.get(
@@ -4132,6 +4170,15 @@ def last_three_pattern_html(row, trade_currency="원"):
             for slow_period in EMA_CROSS_SLOW_PERIODS
         )
 
+        ema_death_progress_active = any(
+            item.get(
+                f"ema_death_cross_progress_{fast_period}_{slow_period}",
+                False
+            ) is True
+            for fast_period in EMA_CROSS_FAST_PERIODS
+            for slow_period in EMA_CROSS_SLOW_PERIODS
+        )
+
         if ema_cross_active:
             card_classes.append("ema-golden-cross-card")
 
@@ -4140,6 +4187,9 @@ def last_three_pattern_html(row, trade_currency="원"):
 
         if ema_progress_active:
             card_classes.append("ema-golden-cross-progress")
+
+        if ema_death_progress_active:
+            card_classes.append("ema-death-cross-progress")
 
         card_class = " ".join(card_classes)
 
@@ -4576,14 +4626,15 @@ def signal_section():
     if USE_SIGNAL_EMA_BEARISH_BULLISH == "Y":
 
         cross_combinations = [
-            f"EMA{fast}→EMA{slow}"
+            f"EMA{fast}↔EMA{slow}"
             for fast in EMA_CROSS_FAST_PERIODS
             for slow in EMA_CROSS_SLOW_PERIODS
         ]
 
         active_conditions.append(
             f"최근 {DISPLAY_CANDLE_COUNT}개 봉 중 "
-            f"실제 상향 크로스 1회 이상 ({', '.join(cross_combinations)})"
+            f"골든/데드크로스 실제 발생 1회 이상 "
+            f"({', '.join(cross_combinations)})"
         )
 
     if USE_SIGNAL_VOLUME_COMPARE == "Y":
@@ -5104,17 +5155,17 @@ box-shadow:inset 0 0 0 1px rgba(56,217,150,.20),0 0 8px rgba(56,217,150,.22);
 color:var(--green);
 }
 
-/* 실제 EMA 데드크로스 발생 캔들: 노란색 테두리 */
+/* 실제 EMA 데드크로스 발생 캔들: 적색 테두리 */
 
 .three-candle-item.ema-death-cross-card {
-background:rgba(232,197,110,.24);
-border:1px solid var(--yellow);
-box-shadow:inset 0 0 0 1px rgba(232,197,110,.22),0 0 8px rgba(232,197,110,.24);
+background:rgba(255,101,117,.22);
+border:1px solid var(--red);
+box-shadow:inset 0 0 0 1px rgba(255,101,117,.20),0 0 8px rgba(255,101,117,.22);
 }
 
 .three-candle-item.ema-death-cross-card .candle-date,
 .three-candle-item.ema-death-cross-card .candle-time {
-color:var(--yellow);
+color:var(--red);
 }
 
 /* 골든크로스 진행 상태: 녹색 2px 테두리 */
@@ -5123,6 +5174,14 @@ color:var(--yellow);
 border-width:2px;
 border-color:var(--green);
 box-shadow:inset 0 0 0 1px rgba(56,217,150,.28),0 0 10px rgba(56,217,150,.30);
+}
+
+/* 데드크로스 진행 상태: 적색 2px 테두리 */
+
+.three-candle-item.ema-death-cross-progress {
+border-width:2px;
+border-color:var(--red);
+box-shadow:inset 0 0 0 1px rgba(255,101,117,.28),0 0 10px rgba(255,101,117,.30);
 }
 
 /* EMA 크로스 미니 캔들 */
@@ -5192,7 +5251,7 @@ border-left:1px solid rgba(56,217,150,.5);
 }
 
 .ema-death-cross-candle {
-border-left:1px solid rgba(232,197,110,.5);
+border-left:1px solid rgba(255,101,117,.5);
 }
 
 /* 캔들 변동률 */
@@ -5940,19 +5999,19 @@ box-shadow:
 color:var(--green);
 }
 
-/* BTC 데드크로스: 노란색 테두리 */
+/* BTC 데드크로스: 적색 테두리 */
 
 .btc-candle-section .three-candle-item.ema-death-cross-card {
-background:rgba(232,197,110,.24);
-border:1px solid var(--yellow);
+background:rgba(255,101,117,.22);
+border:1px solid var(--red);
 box-shadow:
-    inset 0 0 0 1px rgba(232,197,110,.22),
-    0 0 8px rgba(232,197,110,.24);
+    inset 0 0 0 1px rgba(255,101,117,.20),
+    0 0 8px rgba(255,101,117,.22);
 }
 
 .btc-candle-section .three-candle-item.ema-death-cross-card .candle-date,
 .btc-candle-section .three-candle-item.ema-death-cross-card .candle-time {
-color:var(--yellow);
+color:var(--red);
 }
 
 /* BTC 골든크로스 진행 상태: 녹색 테두리 */
@@ -5963,6 +6022,16 @@ border-color:var(--green);
 box-shadow:
     inset 0 0 0 1px rgba(56,217,150,.28),
     0 0 10px rgba(56,217,150,.30);
+}
+
+/* BTC 데드크로스 진행 상태: 적색 테두리 */
+
+.btc-candle-section .three-candle-item.ema-death-cross-progress {
+border-width:2px;
+border-color:var(--red);
+box-shadow:
+    inset 0 0 0 1px rgba(255,101,117,.28),
+    0 0 10px rgba(255,101,117,.30);
 }
 
 /* SIGNAL */
@@ -6654,7 +6723,7 @@ def startup():
     )
 
     log.info(
-        "SIGNAL EMA 실제 상향 크로스 조건 사용 여부=%s",
+        "SIGNAL EMA 골든/데드크로스 조건 사용 여부=%s",
         USE_SIGNAL_EMA_BEARISH_BULLISH
     )
 
@@ -6700,16 +6769,20 @@ def startup():
     )
 
     log.info(
-        "EMA 크로스 판정은 최근 %s개 봉 중 실제 상향·하향 크로스 발생 여부",
+        "EMA 크로스 판정은 최근 %s개 봉 중 실제 골든/데드크로스 발생 여부",
         DISPLAY_CANDLE_COUNT
     )
 
     log.info(
-        "EMA 정배열 유지 여부는 각 빠른 EMA와 느린 EMA 조합별 독립 판정"
+        "EMA 정렬 상태는 빠른 EMA와 느린 EMA의 현재 위치로 판정"
     )
 
     log.info(
-        "SIGNAL 크로스 조건은 설정된 모든 조합 중 하나라도 상향 크로스 발생 시 통과"
+        "SIGNAL 크로스 조건은 설정된 모든 조합 중 하나라도 골든 또는 데드크로스 발생 시 통과"
+    )
+
+    log.info(
+        "골든크로스 진행 중에는 녹색 2px 테두리, 데드크로스 진행 중에는 적색 2px 테두리 표시"
     )
 
     log.info(
@@ -6725,7 +6798,7 @@ def startup():
     )
 
     log.info(
-        "실제 EMA 골든크로스 발생 캔들은 녹색, 데드크로스 발생 캔들은 노란색 테두리 강조"
+        "실제 EMA 골든크로스 발생 캔들은 녹색, 데드크로스 발생 캔들은 적색 테두리 강조"
     )
 
     log.info(
