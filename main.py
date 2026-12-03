@@ -4097,15 +4097,6 @@ def last_three_pattern_html(row, trade_currency="원"):
 
     boxes = []
 
-    # EMA 조합 수가 2개 이상인지 확인
-    ema_combination_count = (
-        len(EMA_CROSS_FAST_PERIODS)
-        * len(EMA_CROSS_SLOW_PERIODS)
-    )
-
-    # 복수 조합일 때만 크로스 테두리 표시 허용
-    use_ema_cross_border = ema_combination_count > 1
-
     for i, item in enumerate(visible_items):
 
         raw_label = item.get("label") or "-"
@@ -4162,33 +4153,31 @@ def last_three_pattern_html(row, trade_currency="원"):
 
         card_classes = []
 
-        # 복수 조합일 때만 실제 골든크로스 발생 여부 확인
-        if use_ema_cross_border:
+        # 조합 개수와 관계없이 실제 골든크로스 발생 여부 확인
+        ema_cross_active = any(
+            item.get(
+                f"ema_golden_cross_{fast_period}_{slow_period}",
+                False
+            ) is True
+            for fast_period in EMA_CROSS_FAST_PERIODS
+            for slow_period in EMA_CROSS_SLOW_PERIODS
+        )
 
-            ema_cross_active = any(
-                item.get(
-                    f"ema_golden_cross_{fast_period}_{slow_period}",
-                    False
-                ) is True
-                for fast_period in EMA_CROSS_FAST_PERIODS
-                for slow_period in EMA_CROSS_SLOW_PERIODS
-            )
+        # 조합 개수와 관계없이 실제 데드크로스 발생 여부 확인
+        ema_death_cross_active = any(
+            item.get(
+                f"ema_death_cross_{fast_period}_{slow_period}",
+                False
+            ) is True
+            for fast_period in EMA_CROSS_FAST_PERIODS
+            for slow_period in EMA_CROSS_SLOW_PERIODS
+        )
 
-            # 복수 조합일 때만 실제 데드크로스 발생 여부 확인
-            ema_death_cross_active = any(
-                item.get(
-                    f"ema_death_cross_{fast_period}_{slow_period}",
-                    False
-                ) is True
-                for fast_period in EMA_CROSS_FAST_PERIODS
-                for slow_period in EMA_CROSS_SLOW_PERIODS
-            )
+        if ema_cross_active:
+            card_classes.append("ema-golden-cross-card")
 
-            if ema_cross_active:
-                card_classes.append("ema-golden-cross-card")
-
-            if ema_death_cross_active:
-                card_classes.append("ema-death-cross-card")
+        if ema_death_cross_active:
+            card_classes.append("ema-death-cross-card")
 
         card_class = " ".join(card_classes)
 
@@ -6745,11 +6734,11 @@ def startup():
     )
 
     log.info(
-        "EMA 복수 조합 2개 이상일 때만 실제 골든크로스 발생 캔들은 녹색, 실제 데드크로스 발생 캔들은 적색 테두리 표시"
+        "EMA 조합 개수와 관계없이 실제 골든크로스 발생 캔들은 녹색, 실제 데드크로스 발생 캔들은 적색 테두리 표시"
     )
 
     log.info(
-        "EMA 단일 조합에서는 실제 크로스 발생 여부와 관계없이 테두리 표시 안 함"
+        "EMA 단일 조합(예: 1-10)과 복수 조합 모두 동일하게 실제 크로스 발생 캔들만 표시"
     )
 
     log.info(
