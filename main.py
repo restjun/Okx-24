@@ -1246,6 +1246,9 @@ def apply_ema_bullish_cross_signals(periods, close_series):
                 current_fast = float(current_fast)
                 current_slow = float(current_slow)
 
+                golden_cross = False
+                death_cross = False
+
                 if i > 0:
 
                     previous_fast = ema_fast.iloc[i - 1]
@@ -1269,22 +1272,29 @@ def apply_ema_bullish_cross_signals(periods, close_series):
                             and current_fast < current_slow
                         )
 
-                        if golden_cross:
-                            period[cross_key] = True
+                # 골든크로스 완성 캔들
+                if golden_cross:
+                    period[cross_key] = True
 
-                        if death_cross:
-                            period[death_cross_key] = True
+                # 데드크로스 완성 캔들
+                if death_cross:
+                    period[death_cross_key] = True
 
-                # EMA10이 EMA1 위에 있는 동안 골든크로스 진행 표시
+                # 골든크로스 이후 진행 캔들
+                # 크로스 완성 캔들은 진행 표시에서 제외
                 if current_fast > current_slow:
 
                     period[alignment_key] = True
-                    period[progress_key] = True
 
-                # EMA10이 EMA1 아래에 있는 동안 데드크로스 진행 표시
+                    if not golden_cross:
+                        period[progress_key] = True
+
+                # 데드크로스 이후 진행 캔들
+                # 크로스 완성 캔들은 진행 표시에서 제외
                 elif current_fast < current_slow:
 
-                    period[death_progress_key] = True
+                    if not death_cross:
+                        period[death_progress_key] = True
 
     # 기존 50 조합 호환 키 유지
     if (
