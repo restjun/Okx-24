@@ -4097,6 +4097,15 @@ def last_three_pattern_html(row, trade_currency="원"):
 
     boxes = []
 
+    # EMA 조합 수가 2개 이상인지 확인
+    ema_combination_count = (
+        len(EMA_CROSS_FAST_PERIODS)
+        * len(EMA_CROSS_SLOW_PERIODS)
+    )
+
+    # 복수 조합일 때만 크로스 테두리 표시 허용
+    use_ema_cross_border = ema_combination_count > 1
+
     for i, item in enumerate(visible_items):
 
         raw_label = item.get("label") or "-"
@@ -4153,58 +4162,33 @@ def last_three_pattern_html(row, trade_currency="원"):
 
         card_classes = []
 
-        # 모든 빠른 EMA × 느린 EMA 조합 중 하나라도
-        # 골든크로스가 발생하면 녹색 테두리
-        ema_cross_active = any(
-            item.get(
-                f"ema_golden_cross_{fast_period}_{slow_period}",
-                False
-            ) is True
-            for fast_period in EMA_CROSS_FAST_PERIODS
-            for slow_period in EMA_CROSS_SLOW_PERIODS
-        )
+        # 복수 조합일 때만 실제 골든크로스 발생 여부 확인
+        if use_ema_cross_border:
 
-        # 모든 조합 중 하나라도 데드크로스가 발생하면 적색 테두리
-        ema_death_cross_active = any(
-            item.get(
-                f"ema_death_cross_{fast_period}_{slow_period}",
-                False
-            ) is True
-            for fast_period in EMA_CROSS_FAST_PERIODS
-            for slow_period in EMA_CROSS_SLOW_PERIODS
-        )
+            ema_cross_active = any(
+                item.get(
+                    f"ema_golden_cross_{fast_period}_{slow_period}",
+                    False
+                ) is True
+                for fast_period in EMA_CROSS_FAST_PERIODS
+                for slow_period in EMA_CROSS_SLOW_PERIODS
+            )
 
-        # 모든 조합 중 하나라도 골든크로스 진행 상태면 녹색 테두리
-        ema_progress_active = any(
-            item.get(
-                f"ema_golden_cross_progress_{fast_period}_{slow_period}",
-                False
-            ) is True
-            for fast_period in EMA_CROSS_FAST_PERIODS
-            for slow_period in EMA_CROSS_SLOW_PERIODS
-        )
+            # 복수 조합일 때만 실제 데드크로스 발생 여부 확인
+            ema_death_cross_active = any(
+                item.get(
+                    f"ema_death_cross_{fast_period}_{slow_period}",
+                    False
+                ) is True
+                for fast_period in EMA_CROSS_FAST_PERIODS
+                for slow_period in EMA_CROSS_SLOW_PERIODS
+            )
 
-        # 모든 조합 중 하나라도 데드크로스 진행 상태면 적색 테두리
-        ema_death_progress_active = any(
-            item.get(
-                f"ema_death_cross_progress_{fast_period}_{slow_period}",
-                False
-            ) is True
-            for fast_period in EMA_CROSS_FAST_PERIODS
-            for slow_period in EMA_CROSS_SLOW_PERIODS
-        )
+            if ema_cross_active:
+                card_classes.append("ema-golden-cross-card")
 
-        if ema_cross_active:
-            card_classes.append("ema-golden-cross-card")
-
-        if ema_death_cross_active:
-            card_classes.append("ema-death-cross-card")
-
-        if ema_progress_active:
-            card_classes.append("ema-golden-cross-progress")
-
-        if ema_death_progress_active:
-            card_classes.append("ema-death-cross-progress")
+            if ema_death_cross_active:
+                card_classes.append("ema-death-cross-card")
 
         card_class = " ".join(card_classes)
 
@@ -5183,22 +5167,6 @@ box-shadow:inset 0 0 0 1px rgba(255,101,117,.20),0 0 8px rgba(255,101,117,.22);
 color:var(--red);
 }
 
-/* 골든크로스 진행 상태: 녹색 2px 테두리 */
-
-.three-candle-item.ema-golden-cross-progress {
-border-width:2px;
-border-color:var(--green);
-box-shadow:inset 0 0 0 1px rgba(56,217,150,.28),0 0 10px rgba(56,217,150,.30);
-}
-
-/* 데드크로스 진행 상태: 적색 2px 테두리 */
-
-.three-candle-item.ema-death-cross-progress {
-border-width:2px;
-border-color:var(--red);
-box-shadow:inset 0 0 0 1px rgba(255,101,117,.28),0 0 10px rgba(255,101,117,.30);
-}
-
 /* EMA 크로스 미니 캔들 */
 
 .candle-display-row {
@@ -6029,26 +5997,6 @@ box-shadow:
 color:var(--red);
 }
 
-/* BTC 골든크로스 진행 상태: 녹색 테두리 */
-
-.btc-candle-section .three-candle-item.ema-golden-cross-progress {
-border-width:2px;
-border-color:var(--green);
-box-shadow:
-    inset 0 0 0 1px rgba(56,217,150,.28),
-    0 0 10px rgba(56,217,150,.30);
-}
-
-/* BTC 데드크로스 진행 상태: 적색 테두리 */
-
-.btc-candle-section .three-candle-item.ema-death-cross-progress {
-border-width:2px;
-border-color:var(--red);
-box-shadow:
-    inset 0 0 0 1px rgba(255,101,117,.28),
-    0 0 10px rgba(255,101,117,.30);
-}
-
 /* SIGNAL */
 
 .signal-panel {
@@ -6797,7 +6745,15 @@ def startup():
     )
 
     log.info(
-        "골든크로스 진행 중에는 녹색 2px 테두리, 데드크로스 진행 중에는 적색 2px 테두리 표시"
+        "EMA 복수 조합 2개 이상일 때만 실제 골든크로스 발생 캔들은 녹색, 실제 데드크로스 발생 캔들은 적색 테두리 표시"
+    )
+
+    log.info(
+        "EMA 단일 조합에서는 실제 크로스 발생 여부와 관계없이 테두리 표시 안 함"
+    )
+
+    log.info(
+        "EMA 크로스 진행 상태 테두리 표시 안 함"
     )
 
     log.info(
