@@ -4153,6 +4153,8 @@ def last_three_pattern_html(row, trade_currency="원"):
 
         card_classes = []
 
+        # 모든 빠른 EMA × 느린 EMA 조합 중 하나라도
+        # 골든크로스가 발생하면 녹색 테두리
         ema_cross_active = any(
             item.get(
                 f"ema_golden_cross_{fast_period}_{slow_period}",
@@ -4162,6 +4164,7 @@ def last_three_pattern_html(row, trade_currency="원"):
             for slow_period in EMA_CROSS_SLOW_PERIODS
         )
 
+        # 모든 조합 중 하나라도 데드크로스가 발생하면 적색 테두리
         ema_death_cross_active = any(
             item.get(
                 f"ema_death_cross_{fast_period}_{slow_period}",
@@ -4171,6 +4174,7 @@ def last_three_pattern_html(row, trade_currency="원"):
             for slow_period in EMA_CROSS_SLOW_PERIODS
         )
 
+        # 모든 조합 중 하나라도 골든크로스 진행 상태면 녹색 테두리
         ema_progress_active = any(
             item.get(
                 f"ema_golden_cross_progress_{fast_period}_{slow_period}",
@@ -4180,6 +4184,7 @@ def last_three_pattern_html(row, trade_currency="원"):
             for slow_period in EMA_CROSS_SLOW_PERIODS
         )
 
+        # 모든 조합 중 하나라도 데드크로스 진행 상태면 적색 테두리
         ema_death_progress_active = any(
             item.get(
                 f"ema_death_cross_progress_{fast_period}_{slow_period}",
