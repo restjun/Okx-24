@@ -38,7 +38,7 @@ UTC = ZoneInfo("UTC")
 # 사용자 설정
 # =========================================================
 
-TOP_N = 20
+TOP_N = 30
 SHOW_TOP_LIST = "N"
 UPDATE_MINUTES = 1
 
@@ -138,7 +138,7 @@ ALIGNMENT_SIGNAL_MAX_CANDLES = 100
 # EMA 크로스 복수 설정
 # =========================================================
 
-EMA_CROSS_FAST_PERIODS = [1]
+EMA_CROSS_FAST_PERIODS = [5]
 
 EMA_CROSS_SLOW_PERIODS = [10]
 
