@@ -131,7 +131,7 @@ USE_EMA_BEARISH_ALIGNMENT = "N"
 # EMA 정배열 / 역배열 카운팅 설정
 # =========================================================
 
-ALIGNMENT_SIGNAL_MAX_CANDLES = 100
+ALIGNMENT_SIGNAL_MAX_CANDLES = 200
 
 
 # =========================================================
@@ -163,7 +163,7 @@ VOLUME_CANDLE_COUNT = 73
 
 USE_SIGNAL_DAILY_CHANGE = "Y"
 USE_SIGNAL_RSI_RANGE = "N"
-USE_SIGNAL_EMA_ALIGNMENT = "Y"
+USE_SIGNAL_EMA_ALIGNMENT = "N"
 USE_SIGNAL_EMA_BEARISH_BULLISH = "Y"
 
 USE_SIGNAL_VOLUME_COMPARE = "N"
