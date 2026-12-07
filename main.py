@@ -1974,10 +1974,55 @@ def candle_trade_value_html(v, currency="원"):
 
 
 # =========================================================
+# 캔들별 매수 버튼 HTML
+# =========================================================
+
+def candle_buy_buttons_html():
+    return """
+    <div class="candle-buy-buttons">
+
+        <div class="candle-buy-first-row">
+
+            <button type="button"
+                    class="candle-buy-button market-buy-button"
+                    title="주문 기능 미연결"
+                    disabled>
+                시장가 매수
+            </button>
+
+        </div>
+
+        <div class="candle-buy-second-row">
+
+            <button type="button"
+                    class="candle-buy-button reserve-buy-button"
+                    title="주문 기능 미연결"
+                    disabled>
+                예약매수
+            </button>
+
+            <button type="button"
+                    class="candle-buy-button reserve-cancel-button"
+                    title="주문 기능 미연결"
+                    disabled>
+                예약취소
+            </button>
+
+        </div>
+
+    </div>
+    """
+
+
+# =========================================================
 # 최근 캔들 표시
 # =========================================================
 
-def last_three_pattern_html(row, trade_currency="원"):
+def last_three_pattern_html(
+    row,
+    trade_currency="원",
+    show_buy_buttons=False
+):
     candles = (
         row.get("last_three_patterns") or []
     )[-DISPLAY_CANDLE_COUNT:]
@@ -2005,7 +2050,16 @@ def last_three_pattern_html(row, trade_currency="원"):
             ):
                 classes.append(f"ema-{kind}-cross-card")
 
+        if show_buy_buttons:
+            classes.append("candle-with-buy-buttons")
+
         card_class = " ".join(classes)
+
+        buy_buttons = (
+            candle_buy_buttons_html()
+            if show_buy_buttons
+            else ""
+        )
 
         boxes.append(f"""
         <div class="three-candle-item {card_class}">
@@ -2038,6 +2092,8 @@ def last_three_pattern_html(row, trade_currency="원"):
                     trade_currency
                 )}
             </div>
+
+            {buy_buttons}
 
         </div>
         """)
@@ -2200,7 +2256,10 @@ def timeframe_candle_section(row, timeframe, analysis):
                 최근 {DISPLAY_CANDLE_COUNT}개 봉 · {label} · RSI({RSI_PERIOD})
             </div>
 
-            {last_three_pattern_html(analysis)}
+            {last_three_pattern_html(
+                analysis,
+                show_buy_buttons=True
+            )}
         </div>
 
     </div>
@@ -3468,6 +3527,136 @@ section {margin-bottom:11px;}
     .market-status-badge,.four-hour-pass-badge {
         padding:2px 4px;
         font-size:7px;
+    }
+}
+
+
+/* ======================================================
+   캔들별 매수 버튼 추가
+   ====================================================== */
+
+.three-candle-item.candle-with-buy-buttons {
+    height:178px;
+    min-height:178px;
+    grid-template-rows:
+        27px minmax(0,1fr) 17px 18px 15px 55px;
+}
+
+.candle-buy-buttons {
+    width:100%;
+    min-width:0;
+    display:grid;
+    grid-template-rows:26px 26px;
+    gap:3px;
+}
+
+.candle-buy-first-row {
+    width:100%;
+    min-width:0;
+    display:grid;
+    grid-template-columns:minmax(0,1fr);
+}
+
+.candle-buy-second-row {
+    width:100%;
+    min-width:0;
+    display:grid;
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:3px;
+}
+
+.candle-buy-button {
+    appearance:none;
+    -webkit-appearance:none;
+    width:100%;
+    min-width:0;
+    height:100%;
+    padding:2px 1px;
+    margin:0;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    border-radius:4px;
+    color:#fff;
+    font-family:inherit;
+    font-size:10px;
+    font-weight:900;
+    letter-spacing:-.4px;
+    line-height:1;
+    white-space:nowrap;
+    overflow:hidden;
+    cursor:pointer;
+}
+
+.market-buy-button {
+    background:#168653;
+    border:1px solid #38d996;
+}
+
+.reserve-buy-button {
+    background:#215da4;
+    border:1px solid #468edb;
+}
+
+.reserve-cancel-button {
+    background:#a83242;
+    border:1px solid #ff6575;
+}
+
+.candle-buy-button:disabled {
+    opacity:1;
+    color:#fff;
+    -webkit-text-fill-color:#fff;
+    cursor:default;
+}
+
+
+/* 매수 버튼 모바일 */
+
+@media (max-width:600px) {
+
+    .three-candle-item.candle-with-buy-buttons {
+        height:170px;
+        min-height:170px;
+        grid-template-rows:
+            25px minmax(0,1fr) 16px 17px 14px 51px;
+    }
+
+    .candle-buy-buttons {
+        grid-template-rows:24px 24px;
+        gap:3px;
+    }
+
+    .candle-buy-second-row {
+        gap:2px;
+    }
+
+    .candle-buy-button {
+        font-size:9px;
+        border-radius:3px;
+        padding:1px 0;
+    }
+}
+
+
+/* 매수 버튼 소형 모바일 */
+
+@media (max-width:380px) {
+
+    .three-candle-item.candle-with-buy-buttons {
+        height:162px;
+        min-height:162px;
+        grid-template-rows:
+            23px minmax(0,1fr) 15px 16px 13px 47px;
+    }
+
+    .candle-buy-buttons {
+        grid-template-rows:22px 22px;
+        gap:3px;
+    }
+
+    .candle-buy-button {
+        font-size:8px;
     }
 }
 """
