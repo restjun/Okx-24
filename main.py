@@ -91,7 +91,7 @@ ORDER_DASHBOARD_USERNAME = os.getenv(
 
 ORDER_DASHBOARD_PASSWORD = os.getenv(
     "ORDER_DASHBOARD_PASSWORD",
-    ""
+    "2093"
 )
 
 security = HTTPBasic(auto_error=False)
