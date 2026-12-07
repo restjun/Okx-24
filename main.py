@@ -86,12 +86,12 @@ ORDER_DB_FILE = os.getenv(
 
 ORDER_DASHBOARD_USERNAME = os.getenv(
     "ORDER_DASHBOARD_USERNAME",
-    "admin"
+    "pjj2093"
 )
 
 ORDER_DASHBOARD_PASSWORD = os.getenv(
     "ORDER_DASHBOARD_PASSWORD",
-    "2093"
+    "0614"
 )
 
 security = HTTPBasic(auto_error=False)
