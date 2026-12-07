@@ -102,8 +102,8 @@ security = HTTPBasic(auto_error=False)
 # =========================================================
 
 USE_TIMEFRAME_15M = "N"
-USE_TIMEFRAME_1H = "Y"
-USE_TIMEFRAME_4H = "N"
+USE_TIMEFRAME_1H = "N"
+USE_TIMEFRAME_4H = "Y"
 USE_TIMEFRAME_1D = "N"
 
 TIMEFRAME_LABEL = {
@@ -127,8 +127,8 @@ TIMEFRAME_MINUTES = {
 
 RSI_PERIOD = 14
 
-RSI_RANGE_MIN = 70
-RSI_RANGE_MAX = 100
+RSI_RANGE_MIN = 30
+RSI_RANGE_MAX = 70
 
 RSI_CHECK_CANDLES = 14
 
@@ -150,6 +150,7 @@ USE_EMA_50 = "N"
 USE_EMA_BULLISH_ALIGNMENT = "Y"
 USE_EMA_BEARISH_ALIGNMENT = "N"
 
+
 # =========================================================
 # EMA 정배열 / 역배열 카운팅
 # =========================================================
@@ -161,10 +162,10 @@ ALIGNMENT_SIGNAL_MAX_CANDLES = 200
 # EMA 크로스 복수 설정
 # =========================================================
 
-EMA_CROSS_FAST_PERIODS = [50]
-EMA_CROSS_SLOW_PERIODS = [200]
+EMA_CROSS_FAST_PERIODS = [1]
+EMA_CROSS_SLOW_PERIODS = [50]
 
-DISPLAY_CANDLE_COUNT = 5
+DISPLAY_CANDLE_COUNT = 3
 
 CONSECUTIVE_CANDLE_MIN = 3
 CONSECUTIVE_BULLISH_MIN = 2
@@ -184,7 +185,7 @@ VOLUME_CANDLE_COUNT = 73
 
 USE_SIGNAL_DAILY_CHANGE = "Y"
 USE_SIGNAL_RSI_RANGE = "Y"
-USE_SIGNAL_EMA_ALIGNMENT = "Y"
+USE_SIGNAL_EMA_ALIGNMENT = "N"
 USE_SIGNAL_EMA_BEARISH_BULLISH = "N"
 USE_SIGNAL_VOLUME_COMPARE = "N"
 
@@ -1845,26 +1846,53 @@ def calculate_ema(close_series, period):
 
 
 # =========================================================
-# RSI 상향 돌파 캔들 판정
+# RSI 상승 / 하락 돌파 캔들 판정
 # =========================================================
 
 def apply_rsi_breakout_signals(periods, rsi):
 
     previous_rsi = rsi.shift(1)
 
-    breakout = (
+    valid = (
         previous_rsi.notna()
         & rsi.notna()
-        & (previous_rsi < RSI_RANGE_MIN)
-        & (rsi >= RSI_RANGE_MIN)
-        & (rsi <= RSI_RANGE_MAX)
+    )
+
+    # RSI 상한 상승 돌파
+    # 직전 RSI < MAX
+    # 현재 RSI >= MAX
+
+    bullish_breakout = (
+        valid
+        & (previous_rsi < RSI_RANGE_MAX)
+        & (rsi >= RSI_RANGE_MAX)
+    )
+
+    # RSI 하한 하락 돌파
+    # 직전 RSI > MIN
+    # 현재 RSI <= MIN
+
+    bearish_breakout = (
+        valid
+        & (previous_rsi > RSI_RANGE_MIN)
+        & (rsi <= RSI_RANGE_MIN)
     )
 
     for i, candle in enumerate(periods):
 
-        candle["rsi_breakout"] = bool(
-            breakout.iloc[i]
+        bullish = bool(
+            bullish_breakout.iloc[i]
         )
+
+        bearish = bool(
+            bearish_breakout.iloc[i]
+        )
+
+        candle.update({
+            "rsi_bullish_breakout": bullish,
+            "rsi_bearish_breakout": bearish,
+            "rsi_breakout": bullish or bearish
+        })
 
     return periods
 
@@ -2221,7 +2249,7 @@ def analyze_candles(df, timeframe, price=None):
             candle
         )
 
-    # 전체 캔들 기준 RSI 상향 돌파 판정
+    # RSI 상한 상승 돌파 / 하한 하락 돌파
 
     apply_rsi_breakout_signals(periods, rsi)
 
@@ -2267,7 +2295,7 @@ def analyze_candles(df, timeframe, price=None):
         "last_three_patterns": recent,
         "rsi_values": [x["rsi"] for x in recent],
 
-        # 최근 표시 캔들 중 RSI 상향 돌파 1회 이상
+        # 최근 표시 캔들 중 RSI 상승 또는 하락 돌파
 
         "rsi_range_pass": any(
             candle.get("rsi_breakout") is True
@@ -2413,7 +2441,8 @@ def get_signal_conditions():
         (
             "rsi_range",
             f"최근 {DISPLAY_CANDLE_COUNT}개 봉 중 "
-            f"RSI {RSI_RANGE_MIN} 상향 돌파 1회 이상",
+            f"RSI {RSI_RANGE_MAX} 상승 돌파 또는 "
+            f"RSI {RSI_RANGE_MIN} 하락 돌파 1회 이상",
             USE_SIGNAL_RSI_RANGE
         ),
         (
@@ -2467,11 +2496,14 @@ def get_signal_condition_checks(row, analysis=None):
         "last_three_patterns"
     ) or []
 
-    # 최근 표시 캔들 중 RSI 상향 돌파 캔들 확인
+    # 최근 표시 캔들 중 RSI 상승 또는 하락 돌파 확인
 
     rsi_breakout = (
         any(
-            candle.get("rsi_breakout") is True
+            candle.get("rsi_bullish_breakout") is True
+
+            or candle.get("rsi_bearish_breakout") is True
+
             for candle in candles[-DISPLAY_CANDLE_COUNT:]
         )
         if candles else None
@@ -3543,12 +3575,20 @@ def last_three_pattern_html(
                     f"ema-{kind}-cross-card"
                 )
 
-        # RSI 기준선 상향 돌파 캔들 노란색 강조
+        # RSI 상한 상승 돌파: 노란색
 
-        if candle.get("rsi_breakout") is True:
+        if candle.get("rsi_bullish_breakout") is True:
 
             classes.append(
-                "rsi-breakout-card"
+                "rsi-bullish-breakout-card"
+            )
+
+        # RSI 하한 하락 돌파: 빨간색
+
+        elif candle.get("rsi_bearish_breakout") is True:
+
+            classes.append(
+                "rsi-bearish-breakout-card"
             )
 
         buy_buttons = ""
@@ -4984,7 +5024,7 @@ section {margin-bottom:11px;}
 
 .btc-candle-heading {color:#aab9c6;}
 
-.btc-candle-section .three-candle-item:not(.ema-golden-cross-card):not(.ema-death-cross-card):not(.rsi-breakout-card) {
+.btc-candle-section .three-candle-item:not(.ema-golden-cross-card):not(.ema-death-cross-card):not(.rsi-bullish-breakout-card):not(.rsi-bearish-breakout-card) {
     background:#101d28;
     border-color:#304252;
 }
@@ -5576,12 +5616,12 @@ section {margin-bottom:11px;}
 
 
 /* ======================================================
-   RSI 상향 돌파 캔들 노란색 강조
-   EMA 크로스와 중복 발생 시 RSI 노란색 우선
+   RSI 상승 돌파 캔들
+   노란색 배경 / 노란색 테두리
    ====================================================== */
 
-.three-candle-item.rsi-breakout-card,
-.btc-candle-section .three-candle-item.rsi-breakout-card {
+.three-candle-item.rsi-bullish-breakout-card,
+.btc-candle-section .three-candle-item.rsi-bullish-breakout-card {
     background:rgba(255,215,0,.30);
     border:1px solid #ffd700;
     box-shadow:
@@ -5589,15 +5629,42 @@ section {margin-bottom:11px;}
         0 0 8px rgba(255,215,0,.35);
 }
 
-.rsi-breakout-card .candle-date,
-.rsi-breakout-card .candle-time {
+.rsi-bullish-breakout-card .candle-date,
+.rsi-bullish-breakout-card .candle-time {
     color:#ffe45c;
 }
 
-.rsi-breakout-card .rsi-value {
+.rsi-bullish-breakout-card .rsi-value {
     color:#17130a;
     background:#ffd700;
     border-color:#ffe45c;
+    font-weight:1000;
+}
+
+
+/* ======================================================
+   RSI 하락 돌파 캔들
+   빨간색 배경 / 빨간색 테두리
+   ====================================================== */
+
+.three-candle-item.rsi-bearish-breakout-card,
+.btc-candle-section .three-candle-item.rsi-bearish-breakout-card {
+    background:rgba(255,45,65,.30);
+    border:1px solid #ff4055;
+    box-shadow:
+        inset 0 0 0 1px rgba(255,45,65,.35),
+        0 0 8px rgba(255,45,65,.35);
+}
+
+.rsi-bearish-breakout-card .candle-date,
+.rsi-bearish-breakout-card .candle-time {
+    color:#ff6575;
+}
+
+.rsi-bearish-breakout-card .rsi-value {
+    color:#ffffff;
+    background:#c92d43;
+    border-color:#ff6575;
     font-weight:1000;
 }
 """
@@ -5947,22 +6014,27 @@ def startup():
     )
 
     log.info(
-        "RSI | 기간=%s | 범위=%s~%s",
+        "RSI | 기간=%s | 하한=%s | 상한=%s",
         RSI_PERIOD,
         RSI_RANGE_MIN,
         RSI_RANGE_MAX
     )
 
     log.info(
-        "RSI 상향 돌파 | 기준=%s | 최근 %s봉 중 1회 이상",
-        RSI_RANGE_MIN,
-        DISPLAY_CANDLE_COUNT
+        "RSI 상승 돌파 | 직전 RSI < %s | 현재 RSI >= %s",
+        RSI_RANGE_MAX,
+        RSI_RANGE_MAX
     )
 
     log.info(
-        "RSI 돌파 조건 | 직전 RSI < %s | 현재 RSI >= %s",
+        "RSI 하락 돌파 | 직전 RSI > %s | 현재 RSI <= %s",
         RSI_RANGE_MIN,
         RSI_RANGE_MIN
+    )
+
+    log.info(
+        "RSI SIGNAL | 최근 %s봉 중 상승 또는 하락 돌파 1회 이상",
+        DISPLAY_CANDLE_COUNT
     )
 
     log.info(
@@ -5975,7 +6047,8 @@ def startup():
     log.info("4시간봉 기준: KST 09, 13, 17, 21, 01, 05시")
 
     log.info("실제 골든크로스 녹색 / 데드크로스 적색")
-    log.info("RSI 상향 돌파 캔들 노란색 강조")
+    log.info("RSI 상한 상승 돌파 캔들 노란색 강조")
+    log.info("RSI 하한 하락 돌파 캔들 빨간색 강조")
     log.info("EMA 배열 카운팅은 첫 캔들부터 1로 계산")
     log.info("SIGNAL은 시간봉별 모든 활성 조건 통과 시 선정")
     log.info("활성 시간봉 중 하나라도 통과하면 SIGNAL 표시")
