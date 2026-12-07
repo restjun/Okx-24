@@ -1846,6 +1846,31 @@ def calculate_ema(close_series, period):
 
 
 # =========================================================
+# RSI 상향 돌파 캔들 판정
+# =========================================================
+
+def apply_rsi_breakout_signals(periods, rsi):
+
+    previous_rsi = rsi.shift(1)
+
+    breakout = (
+        previous_rsi.notna()
+        & rsi.notna()
+        & (previous_rsi < RSI_RANGE_MIN)
+        & (rsi >= RSI_RANGE_MIN)
+        & (rsi <= RSI_RANGE_MAX)
+    )
+
+    for i, candle in enumerate(periods):
+
+        candle["rsi_breakout"] = bool(
+            breakout.iloc[i]
+        )
+
+    return periods
+
+
+# =========================================================
 # EMA 정배열 / 역배열 판정
 # =========================================================
 
@@ -2197,6 +2222,10 @@ def analyze_candles(df, timeframe, price=None):
             candle
         )
 
+    # 전체 캔들 기준 RSI 상향 돌파 판정
+
+    apply_rsi_breakout_signals(periods, rsi)
+
     apply_ema_alignment_counters(periods, ema_map)
     apply_ema_cross_signals(periods, ema_map)
 
@@ -2239,9 +2268,11 @@ def analyze_candles(df, timeframe, price=None):
         "last_three_patterns": recent,
         "rsi_values": [x["rsi"] for x in recent],
 
-        "rsi_range_pass": (
-            latest["rsi"] is not None
-            and RSI_RANGE_MIN <= latest["rsi"] <= RSI_RANGE_MAX
+        # 최근 표시 캔들 중 RSI 상향 돌파 1회 이상
+
+        "rsi_range_pass": any(
+            candle.get("rsi_breakout") is True
+            for candle in recent
         ),
 
         "ema_alignment": check_ema_alignment_values(
@@ -2382,7 +2413,8 @@ def get_signal_conditions():
         ),
         (
             "rsi_range",
-            f"최신 RSI {RSI_RANGE_MIN}~{RSI_RANGE_MAX}",
+            f"최근 {DISPLAY_CANDLE_COUNT}개 봉 중 "
+            f"RSI {RSI_RANGE_MIN} 상향 돌파 1회 이상",
             USE_SIGNAL_RSI_RANGE
         ),
         (
@@ -2432,11 +2464,19 @@ def get_signal_condition_checks(row, analysis=None):
         row.get("volume_prev_day")
     )
 
-    rsi_values = analysis.get("rsi_values") or []
+    candles = analysis.get(
+        "last_three_patterns"
+    ) or []
 
-    rsi = number(
-        rsi_values[-1]
-    ) if rsi_values else None
+    # 최근 표시 캔들 중 RSI 상향 돌파 캔들 확인
+
+    rsi_breakout = (
+        any(
+            candle.get("rsi_breakout") is True
+            for candle in candles[-DISPLAY_CANDLE_COUNT:]
+        )
+        if candles else None
+    )
 
     enabled_emas = [
         analysis.get(key)
@@ -2493,10 +2533,7 @@ def get_signal_condition_checks(row, analysis=None):
             else None
         ),
 
-        "rsi_range": (
-            RSI_RANGE_MIN <= rsi <= RSI_RANGE_MAX
-            if rsi is not None else None
-        ),
+        "rsi_range": rsi_breakout,
 
         "ema_alignment": alignment,
 
@@ -2505,10 +2542,6 @@ def get_signal_condition_checks(row, analysis=None):
             and 1 <= count <= ALIGNMENT_SIGNAL_MAX_CANDLES
         )
     }
-
-    candles = analysis.get(
-        "last_three_patterns"
-    ) or []
 
     cross_results = []
 
@@ -3510,6 +3543,14 @@ def last_three_pattern_html(
                 classes.append(
                     f"ema-{kind}-cross-card"
                 )
+
+        # RSI 기준선 상향 돌파 캔들 노란색 강조
+
+        if candle.get("rsi_breakout") is True:
+
+            classes.append(
+                "rsi-breakout-card"
+            )
 
         buy_buttons = ""
 
@@ -4944,7 +4985,7 @@ section {margin-bottom:11px;}
 
 .btc-candle-heading {color:#aab9c6;}
 
-.btc-candle-section .three-candle-item:not(.ema-golden-cross-card):not(.ema-death-cross-card) {
+.btc-candle-section .three-candle-item:not(.ema-golden-cross-card):not(.ema-death-cross-card):not(.rsi-breakout-card) {
     background:#101d28;
     border-color:#304252;
 }
@@ -5533,6 +5574,33 @@ section {margin-bottom:11px;}
         font-size:8px;
     }
 }
+
+
+/* ======================================================
+   RSI 상향 돌파 캔들 노란색 강조
+   EMA 크로스와 중복 발생 시 RSI 노란색 우선
+   ====================================================== */
+
+.three-candle-item.rsi-breakout-card,
+.btc-candle-section .three-candle-item.rsi-breakout-card {
+    background:rgba(255,215,0,.30);
+    border:1px solid #ffd700;
+    box-shadow:
+        inset 0 0 0 1px rgba(255,215,0,.35),
+        0 0 8px rgba(255,215,0,.35);
+}
+
+.rsi-breakout-card .candle-date,
+.rsi-breakout-card .candle-time {
+    color:#ffe45c;
+}
+
+.rsi-breakout-card .rsi-value {
+    color:#17130a;
+    background:#ffd700;
+    border-color:#ffe45c;
+    font-weight:1000;
+}
 """
 
 
@@ -5887,6 +5955,18 @@ def startup():
     )
 
     log.info(
+        "RSI 상향 돌파 | 기준=%s | 최근 %s봉 중 1회 이상",
+        RSI_RANGE_MIN,
+        DISPLAY_CANDLE_COUNT
+    )
+
+    log.info(
+        "RSI 돌파 조건 | 직전 RSI < %s | 현재 RSI >= %s",
+        RSI_RANGE_MIN,
+        RSI_RANGE_MIN
+    )
+
+    log.info(
         "캔들 조회=%s개 | 화면 표시=%s개",
         CANDLE_HISTORY_COUNT,
         DISPLAY_CANDLE_COUNT
@@ -5896,6 +5976,7 @@ def startup():
     log.info("4시간봉 기준: KST 09, 13, 17, 21, 01, 05시")
 
     log.info("실제 골든크로스 녹색 / 데드크로스 적색")
+    log.info("RSI 상향 돌파 캔들 노란색 강조")
     log.info("EMA 배열 카운팅은 첫 캔들부터 1로 계산")
     log.info("SIGNAL은 시간봉별 모든 활성 조건 통과 시 선정")
     log.info("활성 시간봉 중 하나라도 통과하면 SIGNAL 표시")
