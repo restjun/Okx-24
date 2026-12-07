@@ -61,7 +61,7 @@ MAX_RETRIES = 20
 # 웹훅 매수 설정
 # =========================================================
 
-USE_WEBHOOK = "N"
+USE_WEBHOOK = "Y"
 
 WEBHOOK_URL = "http://서버IP:8000/tradingview_webhook"
 
