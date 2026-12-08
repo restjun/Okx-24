@@ -74,7 +74,6 @@ BUY_WEBHOOK_URL = (
 )
 
 BUY_VOLUME = 0
-
 BUY_WEBHOOK_TIMEOUT = 15
 
 RESERVATION_CHECK_SECONDS = 2
@@ -501,7 +500,7 @@ def require_order_auth(
 
 
 # =========================================================
-# 예약매수 SQLite DB
+# 매수 및 예약매수 SQLite DB
 # =========================================================
 
 @contextmanager
@@ -575,12 +574,12 @@ def init_order_db():
                 updated_at TEXT NOT NULL,
                 error_message TEXT,
                 hidden INTEGER NOT NULL DEFAULT 0,
-                hidden_at TEXT
+                hidden_at TEXT,
+                stop_loss_ready INTEGER NOT NULL DEFAULT 1
             )
         """)
 
-        # 기존 DB 파일의 데이터를 유지하면서
-        # 완료 기록 삭제에 필요한 필드만 자동 추가
+        # 기존 예약매수 DB 필드 자동 추가
 
         reservation_columns = {
             row["name"]
@@ -603,6 +602,8 @@ def init_order_db():
                 ADD COLUMN hidden_at TEXT
             """)
 
+        # 기존 시장가 매수 DB 필드 자동 추가
+
         market_columns = {
             row["name"]
             for row in conn.execute(
@@ -624,8 +625,29 @@ def init_order_db():
                 ADD COLUMN hidden_at TEXT
             """)
 
-        # 전송 도중 서버가 종료된 경우
-        # 중복 주문 방지를 위해 자동 재전송하지 않음
+        if "stop_loss_ready" not in market_columns:
+
+            conn.execute("""
+                ALTER TABLE market_buy_requests
+                ADD COLUMN stop_loss_ready
+                INTEGER NOT NULL DEFAULT 1
+            """)
+
+        # 캔들 조회 중 서버가 종료된 시장가 매수
+        # 웹훅 전송 전이므로 미전송 실패 처리
+
+        conn.execute("""
+            UPDATE market_buy_requests
+            SET status = 'failed',
+                updated_at = ?,
+                error_message = ?
+            WHERE status = 'preparing'
+        """, (
+            kst(),
+            "서버 재시작: 캔들 조회 중 종료, 매수 미전송"
+        ))
+
+        # 전송 도중 서버 종료 시 자동 재전송하지 않음
 
         conn.execute("""
             UPDATE buy_reservations
@@ -650,7 +672,7 @@ def init_order_db():
         ))
 
     log.info(
-        "예약매수 DB 초기화 완료: %s",
+        "매수 기록 DB 초기화 완료: %s",
         ORDER_DB_FILE
     )
 
@@ -771,8 +793,8 @@ def get_order_candle(market, timeframe, candle_start):
             "count": 1
         }
 
-        # 종료된 캔들은 해당 종료시간을 기준으로 조회
-        # 진행 중인 캔들은 최신 캔들 조회
+        # 이전 캔들: 선택한 캔들의 확정 종가
+        # 현재 캔들: 최신 진행 가격
 
         if now >= end:
 
@@ -803,9 +825,6 @@ def get_order_candle(market, timeframe, candle_start):
         ).replace(tzinfo=KST)
 
         if returned_start != start:
-
-            # 조회 중 새로운 시간봉으로 변경된 경우
-            # 기존 캔들을 종료시간 기준으로 재조회
 
             if attempt == 0 and datetime.now(KST) >= end:
                 continue
@@ -1266,19 +1285,21 @@ def get_pending_reservations():
 
 
 # =========================================================
-# 시장가 매수완료 기록 조회
+# 시장가 매수 전체 기록 조회
 # =========================================================
 
 def get_market_buy_records():
 
     with order_db() as conn:
 
+        # 정상 전송뿐 아니라 조회 중, 전송 중,
+        # 실패, 확인 필요 상태도 모두 표시
+
         rows = conn.execute("""
             SELECT *
             FROM market_buy_requests
-            WHERE status = 'sent'
-              AND hidden = 0
-            ORDER BY updated_at DESC, rowid DESC
+            WHERE hidden = 0
+            ORDER BY created_at DESC, rowid DESC
         """).fetchall()
 
     return [dict(row) for row in rows]
@@ -1307,7 +1328,6 @@ def execute_buy_reservation(reservation):
         return
 
     try:
-        # 반드시 예약한 캔들의 확정 종가 조회
 
         candle = get_order_candle(
             market,
@@ -1353,8 +1373,7 @@ def execute_buy_reservation(reservation):
 
         return
 
-    # 예약취소와 매수 전송이 동시에 발생하지 않도록
-    # DB에서 전송 상태를 먼저 확보
+    # 예약취소와 매수 전송 동시 실행 방지
 
     with order_db() as conn:
 
@@ -1460,31 +1479,15 @@ def reservation_worker():
 
 
 # =========================================================
-# 시장가 매수
+# 시장가 매수 요청 기록 저장
 # =========================================================
 
-def execute_market_buy(
+def create_market_buy_request(
+    request_id,
     market,
     timeframe,
-    candle_start,
-    request_id
+    candle_start
 ):
-    start = validate_candle_time(
-        timeframe,
-        candle_start
-    )
-
-    dashboard_candle = find_dashboard_candle(
-        market,
-        timeframe,
-        start
-    )
-
-    if dashboard_candle is None:
-        raise HTTPException(
-            status_code=404,
-            detail="선택한 캔들을 찾을 수 없습니다."
-        )
 
     if not request_id or len(request_id) > 128:
         raise HTTPException(
@@ -1492,34 +1495,7 @@ def execute_market_buy(
             detail="주문 요청 식별자 오류"
         )
 
-    try:
-
-        # 화면에 저장된 변동률 대신
-        # 선택한 시간봉 캔들을 실시간 재조회
-
-        candle = get_order_candle(
-            market,
-            timeframe,
-            start
-        )
-
-        stop_loss = round(
-            candle["change"],
-            2
-        )
-
-    except Exception as e:
-
-        log.warning(
-            "시장가 매수 캔들 조회 오류 | %s | %s",
-            market,
-            e
-        )
-
-        raise HTTPException(
-            status_code=503,
-            detail="실시간 캔들 조회 실패: 매수 미전송"
-        )
+    request_time = kst()
 
     with order_db() as conn:
 
@@ -1533,17 +1509,24 @@ def execute_market_buy(
                 status,
                 created_at,
                 updated_at,
-                error_message
+                error_message,
+                stop_loss_ready
             )
-            VALUES (?, ?, ?, ?, ?, 'sending', ?, ?, NULL)
+            VALUES (
+                ?, ?, ?, ?,
+                0,
+                'preparing',
+                ?, ?,
+                NULL,
+                0
+            )
         """, (
             request_id,
             market,
             timeframe,
-            candle_time_key(start),
-            stop_loss,
-            kst(),
-            kst()
+            candle_time_key(candle_start),
+            request_time,
+            request_time
         ))
 
         if cursor.rowcount != 1:
@@ -1553,17 +1536,194 @@ def execute_market_buy(
             )
 
     log.info(
-        "시장가 매수 | %s | %s | 현재가=%s | 변동률=%s%%",
+        "시장가 매수 요청 기록 | %s | %s | 선택캔들=%s | 요청시간=%s",
         market,
         timeframe,
-        candle["close"],
-        stop_loss
+        candle_time_key(candle_start),
+        request_time
     )
 
-    status, error_message = send_buy_webhook(
-        market,
-        stop_loss
+
+# =========================================================
+# 시장가 매수 준비 실패 기록
+# =========================================================
+
+def fail_market_buy_request(
+    request_id,
+    error_message
+):
+
+    with order_db() as conn:
+
+        conn.execute("""
+            UPDATE market_buy_requests
+            SET status = 'failed',
+                updated_at = ?,
+                error_message = ?
+
+            WHERE request_id = ?
+              AND status = 'preparing'
+        """, (
+            kst(),
+            error_message,
+            request_id
+        ))
+
+
+# =========================================================
+# 시장가 매수 실행
+# =========================================================
+
+def execute_market_buy(
+    market,
+    timeframe,
+    candle_start,
+    request_id
+):
+
+    # 선택한 캔들 시간 검증
+
+    start = validate_candle_time(
+        timeframe,
+        candle_start
     )
+
+    # 캔들 조회 및 웹훅 전송보다 먼저
+    # 시장가 매수 요청 자체를 DB에 저장
+
+    create_market_buy_request(
+        request_id,
+        market,
+        timeframe,
+        start
+    )
+
+    try:
+
+        dashboard_candle = find_dashboard_candle(
+            market,
+            timeframe,
+            start
+        )
+
+        if dashboard_candle is None:
+            raise HTTPException(
+                status_code=404,
+                detail="선택한 캔들을 찾을 수 없습니다."
+            )
+
+        # 과거 캔들을 선택한 경우:
+        # 해당 캔들의 확정 시가/종가 변동률 사용
+        #
+        # 현재 캔들을 선택한 경우:
+        # 현재 진행 중인 캔들 변동률 사용
+
+        candle = get_order_candle(
+            market,
+            timeframe,
+            start
+        )
+
+        stop_loss = round(
+            candle["change"],
+            2
+        )
+
+        if not math.isfinite(stop_loss):
+            raise ValueError("캔들 변동률 오류")
+
+    except HTTPException as e:
+
+        fail_market_buy_request(
+            request_id,
+            str(e.detail) + " / 매수 미전송"
+        )
+
+        raise
+
+    except Exception as e:
+
+        log.warning(
+            "시장가 매수 캔들 조회 오류 | %s | %s",
+            market,
+            e
+        )
+
+        error_message = (
+            "선택 캔들 조회 실패: 매수 미전송"
+        )
+
+        fail_market_buy_request(
+            request_id,
+            error_message
+        )
+
+        raise HTTPException(
+            status_code=503,
+            detail=error_message
+        )
+
+    # 실제 전송 전에 선택 캔들의 변동률 저장
+    # 조회 단계와 전송 단계를 구분
+
+    with order_db() as conn:
+
+        cursor = conn.execute("""
+            UPDATE market_buy_requests
+            SET stop_loss = ?,
+                stop_loss_ready = 1,
+                status = 'sending',
+                updated_at = ?,
+                error_message = NULL
+
+            WHERE request_id = ?
+              AND status = 'preparing'
+        """, (
+            stop_loss,
+            kst(),
+            request_id
+        ))
+
+        if cursor.rowcount != 1:
+            raise HTTPException(
+                status_code=409,
+                detail="매수 요청 상태가 변경되었습니다. 매수 미전송"
+            )
+
+    log.info(
+        "시장가 매수 | %s | %s | 선택캔들=%s | "
+        "선택캔들 가격=%s | 변동률=%s%% | 전송시간=%s",
+        market,
+        timeframe,
+        candle_time_key(start),
+        candle["close"],
+        stop_loss,
+        kst()
+    )
+
+    # 과거 캔들의 가격에 주문을 넣는 것이 아니라
+    # 선택 캔들 변동률을 stop_loss로 전송
+    # 실제 주문은 현재 시장가 매수 서버에서 실행
+
+    try:
+
+        status, error_message = send_buy_webhook(
+            market,
+            stop_loss
+        )
+
+    except Exception as e:
+
+        log.exception(
+            "시장가 매수 전송 결과 확인 오류 | %s | %s",
+            market,
+            e
+        )
+
+        status = "unknown"
+        error_message = "웹훅 전송 결과 확인 필요"
+
+    # 전송 성공, 실패, 확인 필요 모두 저장
 
     with order_db() as conn:
 
@@ -1574,12 +1734,20 @@ def execute_market_buy(
                 error_message = ?
 
             WHERE request_id = ?
+              AND status = 'sending'
         """, (
             status,
             kst(),
             error_message,
             request_id
         ))
+
+    log.info(
+        "시장가 매수 처리 결과 | %s | 상태=%s | 변동률=%s%%",
+        market,
+        status,
+        stop_loss
+    )
 
     if status != "sent":
         raise HTTPException(
@@ -1592,6 +1760,7 @@ def execute_market_buy(
         "message": "시장가 매수 신호가 전송되었습니다.",
         "market": market,
         "timeframe": timeframe,
+        "candle_start": candle_time_key(start),
         "stop_loss": stop_loss
     }
 
@@ -2078,19 +2247,11 @@ def apply_rsi_breakout_signals(periods, rsi):
         & rsi.notna()
     )
 
-    # RSI 상한 상승 돌파
-    # 직전 RSI < MAX
-    # 현재 RSI >= MAX
-
     bullish_breakout = (
         valid
         & (previous_rsi < RSI_RANGE_MAX)
         & (rsi >= RSI_RANGE_MAX)
     )
-
-    # RSI 하한 하락 돌파
-    # 직전 RSI > MIN
-    # 현재 RSI <= MIN
 
     bearish_breakout = (
         valid
@@ -3638,6 +3799,8 @@ def candle_buy_buttons_html(
         and bool(ORDER_DASHBOARD_PASSWORD)
     )
 
+    # 시장가 매수는 과거 캔들, 현재 캔들 모두 가능
+
     market_disabled = (
         "" if enabled else "disabled"
     )
@@ -3789,15 +3952,11 @@ def last_three_pattern_html(
                     f"ema-{kind}-cross-card"
                 )
 
-        # RSI 상한 상승 돌파: 노란색
-
         if candle.get("rsi_bullish_breakout") is True:
 
             classes.append(
                 "rsi-bullish-breakout-card"
             )
-
-        # RSI 하한 하락 돌파: 빨간색
 
         elif candle.get("rsi_bearish_breakout") is True:
 
@@ -3870,7 +4029,7 @@ def last_three_pattern_html(
 
 
 # =========================================================
-# 시장가 매수완료 기록 영역
+# 시장가 매수 전체 기록 영역
 # =========================================================
 
 def market_buy_section(market_buy_records):
@@ -3878,22 +4037,47 @@ def market_buy_section(market_buy_records):
     if not market_buy_records:
         return ""
 
+    status_labels = {
+        "preparing": "캔들조회중",
+        "sending": "매수전송중",
+        "sent": "매수완료",
+        "unknown": "확인필요",
+        "failed": "전송실패"
+    }
+
     boxes = []
+
+    completed_count = sum(
+        row["status"] == "sent"
+        for row in market_buy_records
+    )
 
     for row in market_buy_records:
 
         market = row["market"]
         timeframe = row["timeframe"]
+        status = row["status"]
 
         start = datetime.fromisoformat(
             row["candle_start"]
         )
 
-        completed_at = html.escape(
+        requested_at = html.escape(
+            str(row.get("created_at") or "-")
+        )
+
+        updated_at = html.escape(
             str(row.get("updated_at") or "-")
         )
 
-        stop_loss = row.get("stop_loss")
+        # 변동률 조회에 실패한 경우
+        # DB 임시값 0을 실제 변동률로 표시하지 않음
+
+        stop_loss = (
+            row.get("stop_loss")
+            if row.get("stop_loss_ready", 1) == 1
+            else None
+        )
 
         request_id = html.escape(
             str(row["request_id"]),
@@ -3910,8 +4094,95 @@ def market_buy_section(market_buy_records):
             "" if ORDER_DASHBOARD_PASSWORD else "disabled"
         )
 
+        status_text = html.escape(
+            status_labels.get(status, status)
+        )
+
+        error_html = ""
+
+        if row.get("error_message"):
+
+            error_html = (
+                '<div class="reservation-error">'
+                + html.escape(str(row["error_message"]))
+                + '</div>'
+            )
+
+        if status == "sent":
+
+            item_css = (
+                "reservation-item market-buy-history-item"
+            )
+
+            status_css = "buy-completed-badge"
+
+            delete_html = f"""
+            <button type="button"
+                    class="candle-buy-button history-delete-button"
+                    data-action="delete_market"
+                    data-request-id="{request_id}"
+                    {attributes}
+                    {delete_disabled}>
+                삭제
+            </button>
+            """
+
+        elif status in ("preparing", "sending"):
+
+            item_css = (
+                "reservation-item market-buy-pending-item"
+            )
+
+            status_css = (
+                "buy-completed-badge buy-pending-badge"
+            )
+
+            delete_html = ""
+
+        elif status == "unknown":
+
+            item_css = (
+                "reservation-item market-buy-pending-item"
+            )
+
+            status_css = (
+                "buy-completed-badge buy-unknown-badge"
+            )
+
+            delete_html = ""
+
+        else:
+
+            item_css = (
+                "reservation-item market-buy-failed-item"
+            )
+
+            status_css = (
+                "buy-completed-badge buy-failed-badge"
+            )
+
+            delete_html = ""
+
+        completed_html = ""
+
+        if status == "sent":
+
+            completed_html = f"""
+            <span>
+                완료: {updated_at}
+            </span>
+            """
+
+        elif status in ("unknown", "failed"):
+
+            completed_html = f"""
+            <span>
+                처리: {updated_at}
+            </span>
+            """
+
         boxes.append(f"""
-        <div class="reservation-item market-buy-history-item">
+        <div class="{item_css}">
 
             <div class="reservation-info">
 
@@ -3928,38 +4199,36 @@ def market_buy_section(market_buy_records):
                 </div>
 
                 <div class="reservation-time">
+
                     선택 캔들:
                     {start.strftime("%m/%d %H:%M")}
+
+                    · 변동률:
+                    {fmt_change(stop_loss)}
+
                 </div>
 
                 <div class="buy-history-detail">
 
                     <span>
-                        완료: {completed_at}
+                        매수 요청: {requested_at}
                     </span>
 
-                    <span>
-                        변동률: {fmt_change(stop_loss)}
-                    </span>
+                    {completed_html}
 
                 </div>
+
+                {error_html}
 
             </div>
 
             <div class="buy-history-actions">
 
-                <span class="buy-completed-badge">
-                    매수완료
+                <span class="{status_css}">
+                    {status_text}
                 </span>
 
-                <button type="button"
-                        class="candle-buy-button history-delete-button"
-                        data-action="delete_market"
-                        data-request-id="{request_id}"
-                        {attributes}
-                        {delete_disabled}>
-                    삭제
-                </button>
+                {delete_html}
 
             </div>
 
@@ -3979,7 +4248,11 @@ def market_buy_section(market_buy_records):
                 시장가 매수
 
                 <span class="heading-count">
-                    {len(market_buy_records)}
+                    전체 {len(market_buy_records)}
+                </span>
+
+                <span class="heading-count">
+                    완료 {completed_count}
                 </span>
 
             </div>
@@ -4020,9 +4293,6 @@ def reservation_section(reservation_states):
 
     if not reservations:
         return ""
-
-    # 예약대기 및 처리 중인 종목 먼저 표시
-    # 완료된 종목은 최신 완료 순으로 표시
 
     active_reservations = [
         row
@@ -6053,6 +6323,37 @@ section {margin-bottom:11px;}
 
 
 /* ======================================================
+   시장가 매수 조회 / 전송 / 오류 상태
+   ====================================================== */
+
+.market-buy-pending-item {
+    background:rgba(232,197,110,.045);
+}
+
+.market-buy-failed-item {
+    background:rgba(255,101,117,.045);
+}
+
+.buy-pending-badge {
+    color:var(--yellow);
+    background:rgba(232,197,110,.12);
+    border-color:rgba(232,197,110,.65);
+}
+
+.buy-unknown-badge {
+    color:var(--yellow);
+    background:rgba(232,197,110,.12);
+    border-color:rgba(232,197,110,.65);
+}
+
+.buy-failed-badge {
+    color:var(--red);
+    background:rgba(255,101,117,.12);
+    border-color:rgba(255,101,117,.65);
+}
+
+
+/* ======================================================
    완료 기록 삭제 버튼
    ====================================================== */
 
@@ -6173,7 +6474,6 @@ section {margin-bottom:11px;}
 
 /* ======================================================
    RSI 상승 돌파 캔들
-   노란색 배경 / 노란색 테두리
    ====================================================== */
 
 .three-candle-item.rsi-bullish-breakout-card,
@@ -6200,7 +6500,6 @@ section {margin-bottom:11px;}
 
 /* ======================================================
    RSI 하락 돌파 캔들
-   빨간색 배경 / 빨간색 테두리
    ====================================================== */
 
 .three-candle-item.rsi-bearish-breakout-card,
@@ -6294,8 +6593,8 @@ document.addEventListener("click", async function(event) {
     if (action === "market") {
 
         message +=
-            "해당 캔들의 변동률로 매수 신호를 " +
-            "즉시 전송하시겠습니까?";
+            "선택한 캔들의 변동률을 손절률로 사용하고 " +
+            "현재 시장가 매수 신호를 즉시 전송하시겠습니까?";
 
     } else if (action === "reserve") {
 
@@ -6346,8 +6645,6 @@ document.addEventListener("click", async function(event) {
 
         if (action === "delete_market") {
 
-            // 삭제 대상의 기존 주문 식별자를 그대로 사용
-
             requestId = button.dataset.requestId;
 
         } else {
@@ -6389,7 +6686,7 @@ document.addEventListener("click", async function(event) {
         } catch (_) {
             throw new Error(
                 "서버 응답을 확인할 수 없습니다. " +
-                "처리 상태를 먼저 확인하세요."
+                "매수 기록을 먼저 확인하세요."
             );
         }
 
@@ -6407,6 +6704,7 @@ document.addEventListener("click", async function(event) {
         if (result.stop_loss !== undefined) {
 
             resultMessage +=
+                "\\n선택 캔들: " + candleTime +
                 "\\n변동률: " +
                 Number(result.stop_loss).toFixed(2) +
                 "%";
@@ -6429,8 +6727,9 @@ document.addEventListener("click", async function(event) {
 
         orderProcessing = false;
 
-        // 자동 재전송하지 않음
-        // 주문 및 예약 상태를 다시 조회
+        // 실패한 경우에도 DB 기록 확인을 위해
+        // 페이지를 다시 조회
+        // 주문은 자동 재전송하지 않음
 
         window.location.reload();
     }
@@ -6481,15 +6780,13 @@ def dashboard(
             </div>
             """
 
-        # BTC 시황 아래 시장가 매수완료 기록
-        # 삭제하지 않은 기록만 표시
+        # BTC 시황 아래 시장가 매수 전체 기록
 
         content += market_buy_section(
             market_buy_records
         )
 
         # 예약매수 대기 및 완료 기록
-        # 완료 기록은 개별 삭제 가능
 
         content += reservation_section(
             reservation_states
@@ -6568,9 +6865,9 @@ def scheduler():
 @app.on_event("startup")
 def startup():
 
-    # 기존 예약매수 DB 유지
-    # 완료 기록 삭제 필드 자동 추가
-    # 프로그램 재시작 시 기록 초기화하지 않음
+    # 기존 DB 기록 유지
+    # 필요한 필드만 자동 추가
+    # 재시작 시 완료 기록 초기화하지 않음
 
     init_order_db()
 
@@ -6684,15 +6981,20 @@ def startup():
         RESERVATION_CLOSE_DELAY
     )
 
-    log.info("시장가 매수: 선택 캔들 현재 변동률")
+    log.info("시장가 매수: 선택 캔들의 변동률 사용")
+    log.info("과거 캔들: 확정 시가/종가 변동률")
+    log.info("현재 캔들: 실시간 진행 변동률")
+    log.info("매수 신호 전송 시점: 버튼 클릭 확인 직후 조회 및 전송")
     log.info("예약매수: 선택 캔들 확정 종가 변동률")
     log.info("예약취소: 동일 종목/시간봉/캔들 기준")
     log.info("웹훅 전송 시 API KEY 제외")
 
-    log.info("시장가 매수 완료 기록 표시")
+    log.info("시장가 매수 요청을 캔들 조회 전에 DB 저장")
+    log.info("시장가 매수 조회/전송/실패 기록 모두 표시")
+    log.info("시장가 매수 요청시간 및 선택 캔들 시간 구분")
     log.info("예약매수 완료 기록 유지")
     log.info("예약대기 종목 우선 표시")
-    log.info("완료 기록은 최신 완료 순으로 표시")
+    log.info("시장가 매수 기록은 최신 요청 순으로 표시")
     log.info("매수완료 기준: 웹훅 HTTP 2xx 정상 응답")
 
     log.info("시장가 매수완료 기록 개별 삭제 가능")
