@@ -1,4 +1,3 @@
-
 from fastapi import FastAPI, HTTPException, Depends, Header
 from fastapi.responses import HTMLResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
@@ -633,43 +632,105 @@ def init_order_db():
                 INTEGER NOT NULL DEFAULT 1
             """)
 
-        # 캔들 조회 중 서버가 종료된 시장가 매수
-        # 웹훅 전송 전이므로 미전송 실패 처리
+        # =================================================
+        # 기존 웹훅 응답 오류 기록 처리
+        #
+        # 기존에 웹훅을 전송했으나 응답 오류 때문에
+        # 실패 또는 확인필요 상태로 저장된 기록은
+        # 전송 시도 완료 기준으로 변경
+        #
+        # 기존 요청 시간 및 변동률은 그대로 유지
+        # =================================================
 
         conn.execute("""
             UPDATE market_buy_requests
+
+            SET status = 'sent',
+                error_message = NULL
+
+            WHERE status IN ('unknown', 'failed')
+              AND stop_loss_ready = 1
+              AND (
+                    error_message LIKE '웹훅 HTTP 오류:%'
+                    OR error_message = '웹훅 전송 결과 확인 필요'
+              )
+        """)
+
+        conn.execute("""
+            UPDATE buy_reservations
+
+            SET status = 'sent',
+                error_message = NULL
+
+            WHERE status IN ('unknown', 'failed')
+              AND final_change IS NOT NULL
+              AND (
+                    error_message LIKE '웹훅 HTTP 오류:%'
+                    OR error_message = '웹훅 전송 결과 확인 필요'
+              )
+        """)
+
+        # 캔들 조회 중 서버가 종료된 시장가 매수
+        # 웹훅 전송 전이므로 미전송 처리
+
+        conn.execute("""
+            UPDATE market_buy_requests
+
             SET status = 'failed',
                 updated_at = ?,
                 error_message = ?
+
             WHERE status = 'preparing'
         """, (
             kst(),
             "서버 재시작: 캔들 조회 중 종료, 매수 미전송"
         ))
 
-        # 전송 도중 서버 종료 시 자동 재전송하지 않음
+        # 전송 처리 도중 서버가 종료된 기록
+        # 실제 전송 시도 여부를 확정할 수 없으므로
+        # 자동 재전송하지 않고 중단 기록으로 유지
 
         conn.execute("""
             UPDATE buy_reservations
-            SET status = 'unknown',
+
+            SET status = 'interrupted',
                 updated_at = ?,
-                error_message = ?
+                error_message = NULL
+
             WHERE status = 'sending'
-        """, (
-            kst(),
-            "서버 재시작: 기존 주문 전송 결과 확인 필요"
-        ))
+        """, (kst(),))
 
         conn.execute("""
             UPDATE market_buy_requests
-            SET status = 'unknown',
+
+            SET status = 'interrupted',
                 updated_at = ?,
-                error_message = ?
+                error_message = NULL
+
             WHERE status = 'sending'
-        """, (
-            kst(),
-            "서버 재시작: 기존 주문 전송 결과 확인 필요"
-        ))
+        """, (kst(),))
+
+        # 이전 버전의 서버 재시작 관련 확인필요 기록
+
+        conn.execute("""
+            UPDATE buy_reservations
+
+            SET status = 'interrupted',
+                error_message = NULL
+
+            WHERE status = 'unknown'
+              AND error_message LIKE '서버 재시작:%'
+        """)
+
+        conn.execute("""
+            UPDATE market_buy_requests
+
+            SET status = 'interrupted',
+                error_message = NULL
+
+            WHERE status = 'unknown'
+              AND error_message LIKE '서버 재시작:%'
+        """)
 
     log.info(
         "매수 기록 DB 초기화 완료: %s",
@@ -862,9 +923,15 @@ def get_order_candle(market, timeframe, candle_start):
 
 # =========================================================
 # 웹훅 매수 신호 전송
+#
+# 매수 서버의 응답으로 성공 / 실패를 판정하지 않음
+# HTTP 응답 오류 및 연결 오류는 서버 로그에만 기록
+# 웹훅 전송 시도 후 완료 기록 저장
+# 자동 재전송 없음
 # =========================================================
 
 def send_buy_webhook(market, stop_loss):
+
     if USE_BUY_WEBHOOK != "Y":
         return "failed", "웹훅 매수 기능 비활성화"
 
@@ -888,48 +955,55 @@ def send_buy_webhook(market, stop_loss):
     )
 
     try:
-        response = requests.post(
+
+        # 응답 본문을 기다리거나 분석하지 않음
+        # HTTP 응답 상태는 로그에만 기록
+
+        with requests.post(
             BUY_WEBHOOK_URL,
             json=payload,
             timeout=(5, BUY_WEBHOOK_TIMEOUT),
-            allow_redirects=False
-        )
-
-        if 200 <= response.status_code < 300:
+            allow_redirects=False,
+            stream=True
+        ) as response:
 
             log.info(
-                "BUY WEBHOOK 전송 완료 | %s | HTTP %s",
+                "BUY WEBHOOK | %s | HTTP %s",
                 market,
                 response.status_code
             )
 
-            return "sent", None
+            if not 200 <= response.status_code < 300:
 
-        message = f"웹훅 HTTP 오류: {response.status_code}"
-
-        log.warning(
-            "BUY WEBHOOK 오류 | %s | %s",
-            market,
-            message
-        )
-
-        if 400 <= response.status_code < 500:
-            return "failed", message
-
-        return "unknown", message
+                log.warning(
+                    "BUY WEBHOOK HTTP 응답 | %s | HTTP %s",
+                    market,
+                    response.status_code
+                )
 
     except requests.RequestException as e:
 
-        log.error(
-            "BUY WEBHOOK 응답 확인 실패 | %s | %s",
+        # 응답이 없거나 연결 오류가 발생해도
+        # 화면에서는 실패 상태로 변경하지 않음
+        # 오류는 서버 로그에만 남김
+        # 중복 매수 방지를 위해 재전송하지 않음
+
+        log.warning(
+            "BUY WEBHOOK 응답 또는 연결 오류 | %s | %s",
             market,
             e
         )
 
-        # 이미 주문이 접수되었을 가능성이 있으므로
-        # 자동 재전송하지 않음
+    log.info(
+        "BUY WEBHOOK 전송 시도 완료 | %s | stop_loss=%s",
+        market,
+        stop_loss
+    )
 
-        return "unknown", "웹훅 전송 결과 확인 필요"
+    # 웹훅 응답과 관계없이 전송 시도 완료 처리
+    # 실제 거래소 체결 확인은 하지 않음
+
+    return "sent", None
 
 
 # =========================================================
@@ -1226,10 +1300,9 @@ def delete_reservation_record(
             )
 
     log.info(
-        "예약매수완료 기록 삭제 | %s | %s | %s",
+        "예약매수완료 기록 삭제 | %s | %s",
         market,
-        timeframe,
-        start_key
+        timeframe
     )
 
     return {
@@ -1249,9 +1322,6 @@ def get_reservation_states():
             SELECT *
             FROM buy_reservations
         """).fetchall()
-
-    # 삭제한 기록도 내부 상태에는 유지
-    # 동일 캔들 예약매수 중복 방지
 
     return {
         (
@@ -1291,9 +1361,6 @@ def get_pending_reservations():
 def get_market_buy_records():
 
     with order_db() as conn:
-
-        # 정상 전송뿐 아니라 조회 중, 전송 중,
-        # 실패, 확인 필요 상태도 모두 표시
 
         rows = conn.execute("""
             SELECT *
@@ -1349,8 +1416,8 @@ def execute_buy_reservation(reservation):
             e
         )
 
-        # 종가 조회 실패는 주문 전송 실패가 아니므로
-        # 대기 상태를 유지하고 다시 조회
+        # 종가 조회 실패는 웹훅 전송 전이므로
+        # 대기 상태 유지 후 다시 조회
 
         with order_db() as conn:
 
@@ -1407,10 +1474,15 @@ def execute_buy_reservation(reservation):
         final_change
     )
 
+    # 웹훅 전송 시도
+    # HTTP 응답 성공 여부를 완료 조건으로 사용하지 않음
+
     status, error_message = send_buy_webhook(
         market,
         final_change
     )
+
+    # 웹훅 전송 시도 후 예약매수완료 저장
 
     with order_db() as conn:
 
@@ -1434,6 +1506,14 @@ def execute_buy_reservation(reservation):
             timeframe,
             start_key
         ))
+
+    log.info(
+        "예약매수 처리 완료 | %s | %s | 상태=%s | 변동률=%s%%",
+        market,
+        timeframe,
+        status,
+        final_change
+    )
 
 
 # =========================================================
@@ -1588,8 +1668,7 @@ def execute_market_buy(
         candle_start
     )
 
-    # 캔들 조회 및 웹훅 전송보다 먼저
-    # 시장가 매수 요청 자체를 DB에 저장
+    # 실제 매수 요청 시간을 먼저 저장
 
     create_market_buy_request(
         request_id,
@@ -1612,11 +1691,8 @@ def execute_market_buy(
                 detail="선택한 캔들을 찾을 수 없습니다."
             )
 
-        # 과거 캔들을 선택한 경우:
-        # 해당 캔들의 확정 시가/종가 변동률 사용
-        #
-        # 현재 캔들을 선택한 경우:
-        # 현재 진행 중인 캔들 변동률 사용
+        # 과거 캔들: 선택 캔들의 확정 변동률
+        # 현재 캔들: 선택 캔들의 실시간 변동률
 
         candle = get_order_candle(
             market,
@@ -1663,8 +1739,7 @@ def execute_market_buy(
             detail=error_message
         )
 
-    # 실제 전송 전에 선택 캔들의 변동률 저장
-    # 조회 단계와 전송 단계를 구분
+    # 웹훅 전송 전에 선택 캔들 변동률 저장
 
     with order_db() as conn:
 
@@ -1701,29 +1776,18 @@ def execute_market_buy(
         kst()
     )
 
-    # 과거 캔들의 가격에 주문을 넣는 것이 아니라
-    # 선택 캔들 변동률을 stop_loss로 전송
-    # 실제 주문은 현재 시장가 매수 서버에서 실행
+    # 선택한 캔들의 변동률을 stop_loss로 전송
+    # 실제 매수는 현재 시간의 시장가 주문
 
-    try:
+    status, error_message = send_buy_webhook(
+        market,
+        stop_loss
+    )
 
-        status, error_message = send_buy_webhook(
-            market,
-            stop_loss
-        )
+    # 웹훅 응답 여부와 관계없이
+    # 전송 시도 완료 기록 저장
 
-    except Exception as e:
-
-        log.exception(
-            "시장가 매수 전송 결과 확인 오류 | %s | %s",
-            market,
-            e
-        )
-
-        status = "unknown"
-        error_message = "웹훅 전송 결과 확인 필요"
-
-    # 전송 성공, 실패, 확인 필요 모두 저장
+    completed_at = kst()
 
     with order_db() as conn:
 
@@ -1737,31 +1801,36 @@ def execute_market_buy(
               AND status = 'sending'
         """, (
             status,
-            kst(),
+            completed_at,
             error_message,
             request_id
         ))
 
     log.info(
-        "시장가 매수 처리 결과 | %s | 상태=%s | 변동률=%s%%",
+        "시장가 매수 처리 완료 | %s | 상태=%s | 변동률=%s%%",
         market,
         status,
         stop_loss
     )
 
+    # 전송 전 설정 또는 변동률 오류만 처리
+    # 웹훅 응답 및 연결 오류는 여기서 실패 처리하지 않음
+
     if status != "sent":
+
         raise HTTPException(
-            status_code=502,
-            detail=error_message or "매수 신호 전송 실패"
+            status_code=400,
+            detail=error_message or "매수 미전송"
         )
 
     return {
         "success": True,
-        "message": "시장가 매수 신호가 전송되었습니다.",
+        "message": "시장가 매수완료 (웹훅 전송 시도 기준)",
         "market": market,
         "timeframe": timeframe,
         "candle_start": candle_time_key(start),
-        "stop_loss": stop_loss
+        "stop_loss": stop_loss,
+        "completed_at": completed_at
     }
 
 
@@ -1798,9 +1867,6 @@ def buy_action(
             status_code=400,
             detail="업비트 KRW 종목만 가능합니다."
         )
-
-    # 예약취소 및 완료 기록 삭제는
-    # 매수 기능 비활성화 상태에서도 허용
 
     if data.action == "cancel":
 
@@ -1910,6 +1976,7 @@ def get_upbit_markets():
     result = []
 
     for i in range(0, len(markets), 100):
+
         data = api_json(
             "https://api.upbit.com/v1/ticker",
             {"markets": ",".join(markets[i:i + 100])}
@@ -1919,6 +1986,7 @@ def get_upbit_markets():
             continue
 
         for x in data:
+
             try:
                 market = x["market"]
 
@@ -1967,6 +2035,7 @@ def get_upbit_candles(
     to = None
 
     while len(rows) < count:
+
         batch = min(count - len(rows), 200)
 
         params = {
@@ -1983,6 +2052,7 @@ def get_upbit_candles(
             break
 
         for x in data:
+
             try:
                 rows.append({
                     "datetime": datetime.strptime(
@@ -3799,8 +3869,6 @@ def candle_buy_buttons_html(
         and bool(ORDER_DASHBOARD_PASSWORD)
     )
 
-    # 시장가 매수는 과거 캔들, 현재 캔들 모두 가능
-
     market_disabled = (
         "" if enabled else "disabled"
     )
@@ -3825,19 +3893,19 @@ def candle_buy_buttons_html(
     elif status == "sent":
 
         reserve_css = "reserve-sent-button"
-        reserve_text = "전송완료"
+        reserve_text = "매수완료"
         reserve_disabled = "disabled"
 
-    elif status == "unknown":
+    elif status in ("unknown", "interrupted"):
 
         reserve_css = "reserve-error-button"
-        reserve_text = "확인필요"
+        reserve_text = "처리중단"
         reserve_disabled = "disabled"
 
     elif status == "failed":
 
         reserve_css = "reserve-error-button"
-        reserve_text = "전송실패"
+        reserve_text = "매수미전송"
         reserve_disabled = "disabled"
 
     if not is_active or not enabled:
@@ -4041,8 +4109,9 @@ def market_buy_section(market_buy_records):
         "preparing": "캔들조회중",
         "sending": "매수전송중",
         "sent": "매수완료",
-        "unknown": "확인필요",
-        "failed": "전송실패"
+        "unknown": "처리중단",
+        "interrupted": "처리중단",
+        "failed": "매수미전송"
     }
 
     boxes = []
@@ -4069,9 +4138,6 @@ def market_buy_section(market_buy_records):
         updated_at = html.escape(
             str(row.get("updated_at") or "-")
         )
-
-        # 변동률 조회에 실패한 경우
-        # DB 임시값 0을 실제 변동률로 표시하지 않음
 
         stop_loss = (
             row.get("stop_loss")
@@ -4100,13 +4166,20 @@ def market_buy_section(market_buy_records):
 
         error_html = ""
 
-        if row.get("error_message"):
+        # 웹훅 응답 오류는 화면에 표시하지 않음
+        # 실제 매수 전송 전 준비 오류만 표시
 
-            error_html = (
-                '<div class="reservation-error">'
-                + html.escape(str(row["error_message"]))
-                + '</div>'
-            )
+        if status == "failed" and row.get("error_message"):
+
+            error_message = str(row["error_message"])
+
+            if not error_message.startswith("웹훅"):
+
+                error_html = (
+                    '<div class="reservation-error">'
+                    + html.escape(error_message)
+                    + '</div>'
+                )
 
         if status == "sent":
 
@@ -4139,7 +4212,7 @@ def market_buy_section(market_buy_records):
 
             delete_html = ""
 
-        elif status == "unknown":
+        elif status in ("unknown", "interrupted"):
 
             item_css = (
                 "reservation-item market-buy-pending-item"
@@ -4173,7 +4246,11 @@ def market_buy_section(market_buy_records):
             </span>
             """
 
-        elif status in ("unknown", "failed"):
+        elif status in (
+            "unknown",
+            "interrupted",
+            "failed"
+        ):
 
             completed_html = f"""
             <span>
@@ -4258,7 +4335,7 @@ def market_buy_section(market_buy_records):
             </div>
 
             <span class="update-time">
-                웹훅 전송 기준
+                웹훅 전송 시도 기준
             </span>
 
         </div>
@@ -4283,6 +4360,7 @@ def reservation_section(reservation_states):
             "sending",
             "sent",
             "unknown",
+            "interrupted",
             "failed"
         )
         and not (
@@ -4333,8 +4411,9 @@ def reservation_section(reservation_states):
         "pending": "예약대기",
         "sending": "전송중",
         "sent": "예약매수완료",
-        "unknown": "확인필요",
-        "failed": "전송실패"
+        "unknown": "처리중단",
+        "interrupted": "처리중단",
+        "failed": "매수미전송"
     }
 
     boxes = []
@@ -4380,13 +4459,24 @@ def reservation_section(reservation_states):
 
         error_html = ""
 
-        if row.get("error_message"):
+        # 웹훅 오류는 표시하지 않음
+        # 종가 조회 대기 등 실제 전송 전 오류만 표시
 
-            error_html = (
-                '<div class="reservation-error">'
-                + html.escape(row["error_message"])
-                + '</div>'
-            )
+        if status in ("pending", "failed"):
+
+            if row.get("error_message"):
+
+                error_message = str(
+                    row["error_message"]
+                )
+
+                if not error_message.startswith("웹훅"):
+
+                    error_html = (
+                        '<div class="reservation-error">'
+                        + html.escape(error_message)
+                        + '</div>'
+                    )
 
         completed_html = ""
 
@@ -6323,7 +6413,7 @@ section {margin-bottom:11px;}
 
 
 /* ======================================================
-   시장가 매수 조회 / 전송 / 오류 상태
+   시장가 매수 조회 / 전송 / 중단 상태
    ====================================================== */
 
 .market-buy-pending-item {
@@ -6683,14 +6773,20 @@ document.addEventListener("click", async function(event) {
 
         try {
             result = await response.json();
+
         } catch (_) {
+
             throw new Error(
-                "서버 응답을 확인할 수 없습니다. " +
+                "대시보드 처리 결과를 읽지 못했습니다. " +
                 "매수 기록을 먼저 확인하세요."
             );
         }
 
+        // 매수 웹훅 응답 오류는 서버에서 처리함
+        // 여기서는 대시보드 요청 자체의 오류만 처리
+
         if (!response.ok) {
+
             throw new Error(
                 typeof result.detail === "string"
                     ? result.detail
@@ -6710,15 +6806,25 @@ document.addEventListener("click", async function(event) {
                 "%";
         }
 
+        if (result.completed_at !== undefined) {
+
+            resultMessage +=
+                "\\n처리 시간: " +
+                result.completed_at;
+        }
+
         window.alert(resultMessage);
 
         window.location.reload();
 
     } catch (error) {
 
+        // 웹훅 응답 실패가 아닌
+        // 대시보드 자체 요청 오류만 표시
+
         window.alert(
             error.message ||
-            "처리 결과 확인 필요"
+            "대시보드 매수 기록을 확인하세요."
         );
 
         button.textContent = originalText;
@@ -6727,9 +6833,8 @@ document.addEventListener("click", async function(event) {
 
         orderProcessing = false;
 
-        // 실패한 경우에도 DB 기록 확인을 위해
-        // 페이지를 다시 조회
-        // 주문은 자동 재전송하지 않음
+        // 주문 자동 재전송 없음
+        // 기존 매수 기록만 다시 조회
 
         window.location.reload();
     }
@@ -6990,12 +7095,19 @@ def startup():
     log.info("웹훅 전송 시 API KEY 제외")
 
     log.info("시장가 매수 요청을 캔들 조회 전에 DB 저장")
-    log.info("시장가 매수 조회/전송/실패 기록 모두 표시")
     log.info("시장가 매수 요청시간 및 선택 캔들 시간 구분")
     log.info("예약매수 완료 기록 유지")
     log.info("예약대기 종목 우선 표시")
     log.info("시장가 매수 기록은 최신 요청 순으로 표시")
-    log.info("매수완료 기준: 웹훅 HTTP 2xx 정상 응답")
+
+    # 변경된 웹훅 완료 처리 기준
+
+    log.info("매수완료 기준: 웹훅 전송 시도 완료")
+    log.info("매수 서버의 HTTP 응답 성공 여부 무관")
+    log.info("웹훅 응답 오류 및 연결 오류는 로그에만 기록")
+    log.info("웹훅 응답 오류에 따른 실패 상태 표시 없음")
+    log.info("웹훅 자동 재전송 없음")
+    log.info("매수완료는 실제 거래소 체결 확인을 의미하지 않음")
 
     log.info("시장가 매수완료 기록 개별 삭제 가능")
     log.info("예약매수완료 기록 개별 삭제 가능")
