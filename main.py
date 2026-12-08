@@ -1,3 +1,4 @@
+
 from fastapi import FastAPI, HTTPException, Depends, Header
 from fastapi.responses import HTMLResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
@@ -1078,6 +1079,24 @@ def get_pending_reservations():
               AND candle_end <= ?
             ORDER BY candle_end ASC
         """, (now,)).fetchall()
+
+    return [dict(row) for row in rows]
+
+
+# =========================================================
+# 시장가 매수 완료 기록 조회
+# =========================================================
+
+def get_market_buy_records():
+
+    with order_db() as conn:
+
+        rows = conn.execute("""
+            SELECT *
+            FROM market_buy_requests
+            WHERE status = 'sent'
+            ORDER BY updated_at DESC, rowid DESC
+        """).fetchall()
 
     return [dict(row) for row in rows]
 
@@ -3656,6 +3675,105 @@ def last_three_pattern_html(
 
 
 # =========================================================
+# 시장가 매수 완료 기록 영역
+# =========================================================
+
+def market_buy_section(market_buy_records):
+
+    if not market_buy_records:
+        return ""
+
+    boxes = []
+
+    for row in market_buy_records:
+
+        market = row["market"]
+        timeframe = row["timeframe"]
+
+        start = datetime.fromisoformat(
+            row["candle_start"]
+        )
+
+        completed_at = html.escape(
+            str(row.get("updated_at") or "-")
+        )
+
+        stop_loss = row.get("stop_loss")
+
+        boxes.append(f"""
+        <div class="reservation-item market-buy-history-item">
+
+            <div class="reservation-info">
+
+                <div class="reservation-title">
+
+                    <strong>
+                        {html.escape(market.replace("KRW-", ""))}
+                    </strong>
+
+                    <span>
+                        {get_timeframe_label(timeframe)}
+                    </span>
+
+                </div>
+
+                <div class="reservation-time">
+                    선택 캔들:
+                    {start.strftime("%m/%d %H:%M")}
+                </div>
+
+                <div class="buy-history-detail">
+
+                    <span>
+                        완료: {completed_at}
+                    </span>
+
+                    <span>
+                        변동률: {fmt_change(stop_loss)}
+                    </span>
+
+                </div>
+
+            </div>
+
+            <span class="buy-completed-badge">
+                매수완료
+            </span>
+
+        </div>
+        """)
+
+    return f"""
+    <section class="reservation-panel market-buy-history-panel">
+
+        <div class="panel-heading">
+
+            <div class="heading-title">
+
+                <span class="heading-mark market-buy-history-mark">
+                </span>
+
+                시장가 매수
+
+                <span class="heading-count">
+                    {len(market_buy_records)}
+                </span>
+
+            </div>
+
+            <span class="update-time">
+                웹훅 전송 기준
+            </span>
+
+        </div>
+
+        {''.join(boxes)}
+
+    </section>
+    """
+
+
+# =========================================================
 # 예약매수 관리 영역
 # =========================================================
 
@@ -3666,6 +3784,7 @@ def reservation_section(reservation_states):
         if row["status"] in (
             "pending",
             "sending",
+            "sent",
             "unknown",
             "failed"
         )
@@ -3674,8 +3793,33 @@ def reservation_section(reservation_states):
     if not reservations:
         return ""
 
-    reservations.sort(
+    # 예약대기 및 처리 중인 종목을 먼저 표시
+    # 완료된 종목은 아래에 최신 완료 순서로 표시
+
+    active_reservations = [
+        row
+        for row in reservations
+        if row["status"] != "sent"
+    ]
+
+    completed_reservations = [
+        row
+        for row in reservations
+        if row["status"] == "sent"
+    ]
+
+    active_reservations.sort(
         key=lambda x: x["candle_end"]
+    )
+
+    completed_reservations.sort(
+        key=lambda x: x["updated_at"],
+        reverse=True
+    )
+
+    reservations = (
+        active_reservations
+        + completed_reservations
     )
 
     pending_count = sum(
@@ -3683,9 +3827,14 @@ def reservation_section(reservation_states):
         for row in reservations
     )
 
+    completed_count = len(
+        completed_reservations
+    )
+
     status_labels = {
         "pending": "예약대기",
         "sending": "전송중",
+        "sent": "예약매수완료",
         "unknown": "확인필요",
         "failed": "전송실패"
     }
@@ -3737,8 +3886,62 @@ def reservation_section(reservation_states):
                 + '</div>'
             )
 
+        completed_html = ""
+
+        status_html = (
+            f'<span class="reservation-status">'
+            f'{html.escape(label)}</span>'
+        )
+
+        if status == "sent":
+
+            completed_at = html.escape(
+                str(row.get("updated_at") or "-")
+            )
+
+            completed_html = f"""
+            <div class="buy-history-detail">
+
+                <span>
+                    완료: {completed_at}
+                </span>
+
+                <span>
+                    종가 변동률:
+                    {fmt_change(row.get("final_change"))}
+                </span>
+
+            </div>
+            """
+
+            status_html = ""
+
+            action_html = """
+            <span class="buy-completed-badge">
+                예약매수완료
+            </span>
+            """
+
+        else:
+
+            action_html = f"""
+            <button type="button"
+                    class="candle-buy-button reserve-cancel-button reservation-list-cancel"
+                    data-action="cancel"
+                    {attributes}
+                    {cancel_disabled}>
+                예약취소
+            </button>
+            """
+
+        item_css = (
+            "reservation-item reservation-completed-item"
+            if status == "sent"
+            else "reservation-item"
+        )
+
         boxes.append(f"""
-        <div class="reservation-item">
+        <div class="{item_css}">
 
             <div class="reservation-info">
 
@@ -3752,9 +3955,7 @@ def reservation_section(reservation_states):
                         {get_timeframe_label(timeframe)}
                     </span>
 
-                    <span class="reservation-status">
-                        {html.escape(label)}
-                    </span>
+                    {status_html}
 
                 </div>
 
@@ -3764,17 +3965,13 @@ def reservation_section(reservation_states):
                     {end.strftime("%m/%d %H:%M")}
                 </div>
 
+                {completed_html}
+
                 {error_html}
 
             </div>
 
-            <button type="button"
-                    class="candle-buy-button reserve-cancel-button reservation-list-cancel"
-                    data-action="cancel"
-                    {attributes}
-                    {cancel_disabled}>
-                예약취소
-            </button>
+            {action_html}
 
         </div>
         """)
@@ -3785,11 +3982,20 @@ def reservation_section(reservation_states):
         <div class="panel-heading">
 
             <div class="heading-title">
-                <span class="heading-mark reservation-mark"></span>
-                예약매수
-                <span class="heading-count reservation-count">
-                    {pending_count}
+
+                <span class="heading-mark reservation-mark">
                 </span>
+
+                예약매수
+
+                <span class="heading-count reservation-count">
+                    대기 {pending_count}
+                </span>
+
+                <span class="heading-count">
+                    완료 {completed_count}
+                </span>
+
             </div>
 
             <span class="update-time">
@@ -5555,6 +5761,53 @@ section {margin-bottom:11px;}
 }
 
 
+/* ======================================================
+   시장가 매수 및 예약매수 완료 기록
+   ====================================================== */
+
+.market-buy-history-mark {
+    background:var(--green);
+    box-shadow:0 0 7px rgba(56,217,150,.5);
+}
+
+.market-buy-history-item,
+.reservation-completed-item {
+    background:rgba(56,217,150,.045);
+}
+
+.buy-history-detail {
+    margin-top:4px;
+    display:flex;
+    align-items:center;
+    flex-wrap:wrap;
+    gap:4px 9px;
+    color:#aab8c4;
+    font-size:var(--fs-small);
+    font-weight:700;
+}
+
+.buy-completed-badge {
+    flex:0 0 auto;
+    min-width:75px;
+    min-height:28px;
+    padding:5px 8px;
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    color:var(--green);
+    background:rgba(56,217,150,.14);
+    border:1px solid rgba(56,217,150,.65);
+    border-radius:4px;
+    font-size:var(--fs-small);
+    font-weight:900;
+    white-space:nowrap;
+}
+
+.reservation-panel .heading-title {
+    flex-wrap:wrap;
+}
+
+
 /* 매수 버튼 모바일 */
 
 @media (max-width:600px) {
@@ -5590,6 +5843,17 @@ section {margin-bottom:11px;}
         min-width:65px;
         height:26px;
     }
+
+    .buy-completed-badge {
+        min-width:65px;
+        min-height:26px;
+        padding:4px 6px;
+        font-size:9px;
+    }
+
+    .buy-history-detail {
+        gap:3px 6px;
+    }
 }
 
 
@@ -5610,6 +5874,10 @@ section {margin-bottom:11px;}
     }
 
     .candle-buy-button {
+        font-size:8px;
+    }
+
+    .buy-completed-badge {
         font-size:8px;
     }
 }
@@ -5871,6 +6139,8 @@ def dashboard(
 
     reservation_states = get_reservation_states()
 
+    market_buy_records = get_market_buy_records()
+
     content = btc_html()
 
     if USE_UPBIT == "Y":
@@ -5884,9 +6154,19 @@ def dashboard(
             </div>
             """
 
+        # BTC 시황 아래 시장가 매수 완료 기록
+
+        content += market_buy_section(
+            market_buy_records
+        )
+
+        # 예약매수 대기 및 완료 기록
+
         content += reservation_section(
             reservation_states
         )
+
+        # 기존 SIGNAL 영역
 
         content += signal_section(
             reservation_states
@@ -6077,6 +6357,12 @@ def startup():
     log.info("예약매수: 선택 캔들 확정 종가 변동률")
     log.info("예약취소: 동일 종목/시간봉/캔들 기준")
     log.info("웹훅 전송 시 API KEY 제외")
+
+    log.info("시장가 매수 완료 기록 표시")
+    log.info("예약매수 완료 기록 유지")
+    log.info("예약대기 종목 우선 표시")
+    log.info("완료 기록은 최신 완료 순으로 표시")
+    log.info("매수완료 기준: 웹훅 HTTP 2xx 정상 응답")
 
     if not ORDER_DASHBOARD_PASSWORD:
 
