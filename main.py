@@ -154,6 +154,7 @@ USE_EMA_BEARISH_ALIGNMENT = "N"
 # EMA 정배열 / 역배열 카운팅
 # =========================================================
 
+ALIGNMENT_SIGNAL_MIN_CANDLES = 20
 ALIGNMENT_SIGNAL_MAX_CANDLES = 200
 
 
@@ -1300,9 +1301,10 @@ def delete_reservation_record(
             )
 
     log.info(
-        "예약매수완료 기록 삭제 | %s | %s",
+        "예약매수완료 기록 삭제 | %s | %s | %s",
         market,
-        timeframe
+        timeframe,
+        start_key
     )
 
     return {
@@ -2899,7 +2901,9 @@ def get_signal_conditions():
         ),
         (
             "ema_alignment_count",
-            f"EMA 배열 카운팅 1~{ALIGNMENT_SIGNAL_MAX_CANDLES}",
+            f"EMA 배열 카운팅 "
+            f"{ALIGNMENT_SIGNAL_MIN_CANDLES}~"
+            f"{ALIGNMENT_SIGNAL_MAX_CANDLES}",
             USE_SIGNAL_EMA_ALIGNMENT
         ),
         (
@@ -3015,7 +3019,9 @@ def get_signal_condition_checks(row, analysis=None):
 
         "ema_alignment_count": bool(
             direction_enabled
-            and 1 <= count <= ALIGNMENT_SIGNAL_MAX_CANDLES
+            and ALIGNMENT_SIGNAL_MIN_CANDLES
+            <= count
+            <= ALIGNMENT_SIGNAL_MAX_CANDLES
         )
     }
 
@@ -4674,7 +4680,9 @@ def signal_checklist_html(row, timeframe, analysis):
 
                 items.append((
                     "ema_alignment_count",
-                    f"EMA 배열 카운팅 1~{ALIGNMENT_SIGNAL_MAX_CANDLES}"
+                    f"EMA 배열 카운팅 "
+                    f"{ALIGNMENT_SIGNAL_MIN_CANDLES}~"
+                    f"{ALIGNMENT_SIGNAL_MAX_CANDLES}"
                 ))
 
     if USE_SIGNAL_EMA_BEARISH_BULLISH == "Y":
@@ -7014,9 +7022,10 @@ def startup():
     )
 
     log.info(
-        "EMA 배열 | 정배열=%s | 역배열=%s | 최대=%s봉",
+        "EMA 배열 | 정배열=%s | 역배열=%s | 최소=%s봉 | 최대=%s봉",
         USE_EMA_BULLISH_ALIGNMENT,
         USE_EMA_BEARISH_ALIGNMENT,
+        ALIGNMENT_SIGNAL_MIN_CANDLES,
         ALIGNMENT_SIGNAL_MAX_CANDLES
     )
 
