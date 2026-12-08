@@ -529,6 +529,7 @@ def init_order_db():
     os.makedirs(directory, exist_ok=True)
 
     with order_db() as conn:
+
         conn.execute("PRAGMA journal_mode=WAL")
 
         conn.execute("""
@@ -543,6 +544,8 @@ def init_order_db():
                 status TEXT NOT NULL,
                 final_change REAL,
                 error_message TEXT,
+                hidden INTEGER NOT NULL DEFAULT 0,
+                hidden_at TEXT,
                 PRIMARY KEY (
                     market,
                     timeframe,
@@ -570,9 +573,56 @@ def init_order_db():
                 status TEXT NOT NULL,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
-                error_message TEXT
+                error_message TEXT,
+                hidden INTEGER NOT NULL DEFAULT 0,
+                hidden_at TEXT
             )
         """)
+
+        # 기존 DB 파일의 데이터를 유지하면서
+        # 완료 기록 삭제에 필요한 필드만 자동 추가
+
+        reservation_columns = {
+            row["name"]
+            for row in conn.execute(
+                "PRAGMA table_info(buy_reservations)"
+            ).fetchall()
+        }
+
+        if "hidden" not in reservation_columns:
+
+            conn.execute("""
+                ALTER TABLE buy_reservations
+                ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0
+            """)
+
+        if "hidden_at" not in reservation_columns:
+
+            conn.execute("""
+                ALTER TABLE buy_reservations
+                ADD COLUMN hidden_at TEXT
+            """)
+
+        market_columns = {
+            row["name"]
+            for row in conn.execute(
+                "PRAGMA table_info(market_buy_requests)"
+            ).fetchall()
+        }
+
+        if "hidden" not in market_columns:
+
+            conn.execute("""
+                ALTER TABLE market_buy_requests
+                ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0
+            """)
+
+        if "hidden_at" not in market_columns:
+
+            conn.execute("""
+                ALTER TABLE market_buy_requests
+                ADD COLUMN hidden_at TEXT
+            """)
 
         # 전송 도중 서버가 종료된 경우
         # 중복 주문 방지를 위해 자동 재전송하지 않음
@@ -599,7 +649,10 @@ def init_order_db():
             "서버 재시작: 기존 주문 전송 결과 확인 필요"
         ))
 
-    log.info("예약매수 DB 초기화 완료: %s", ORDER_DB_FILE)
+    log.info(
+        "예약매수 DB 초기화 완료: %s",
+        ORDER_DB_FILE
+    )
 
 
 # =========================================================
@@ -722,6 +775,7 @@ def get_order_candle(market, timeframe, candle_start):
         # 진행 중인 캔들은 최신 캔들 조회
 
         if now >= end:
+
             params["to"] = end.astimezone(UTC).strftime(
                 "%Y-%m-%dT%H:%M:%SZ"
             )
@@ -750,8 +804,8 @@ def get_order_candle(market, timeframe, candle_start):
 
         if returned_start != start:
 
-            # 조회 중에 새로운 시간봉으로 변경된 경우
-            # 기존 캔들을 종료시간 기준으로 다시 조회
+            # 조회 중 새로운 시간봉으로 변경된 경우
+            # 기존 캔들을 종료시간 기준으로 재조회
 
             if attempt == 0 and datetime.now(KST) >= end:
                 continue
@@ -1041,6 +1095,131 @@ def cancel_buy_reservation(
 
 
 # =========================================================
+# 시장가 매수완료 기록 삭제
+# =========================================================
+
+def delete_market_buy_record(
+    market,
+    timeframe,
+    candle_start,
+    request_id
+):
+    start = validate_candle_time(
+        timeframe,
+        candle_start
+    )
+
+    if not request_id or len(request_id) > 128:
+        raise HTTPException(
+            status_code=400,
+            detail="매수 기록 식별자 오류"
+        )
+
+    start_key = candle_time_key(start)
+
+    with order_db() as conn:
+
+        cursor = conn.execute("""
+            UPDATE market_buy_requests
+
+            SET hidden = 1,
+                hidden_at = ?
+
+            WHERE request_id = ?
+              AND market = ?
+              AND timeframe = ?
+              AND candle_start = ?
+              AND status = 'sent'
+              AND hidden = 0
+        """, (
+            kst(),
+            request_id,
+            market,
+            timeframe,
+            start_key
+        ))
+
+        if cursor.rowcount != 1:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "삭제 가능한 시장가 매수완료 "
+                    "기록이 없습니다."
+                )
+            )
+
+    log.info(
+        "시장가 매수완료 기록 삭제 | %s | %s | %s",
+        market,
+        timeframe,
+        request_id
+    )
+
+    return {
+        "success": True,
+        "message": "시장가 매수완료 기록을 삭제했습니다."
+    }
+
+
+# =========================================================
+# 예약매수완료 기록 삭제
+# =========================================================
+
+def delete_reservation_record(
+    market,
+    timeframe,
+    candle_start
+):
+    start = validate_candle_time(
+        timeframe,
+        candle_start
+    )
+
+    start_key = candle_time_key(start)
+
+    with order_db() as conn:
+
+        cursor = conn.execute("""
+            UPDATE buy_reservations
+
+            SET hidden = 1,
+                hidden_at = ?
+
+            WHERE market = ?
+              AND timeframe = ?
+              AND candle_start = ?
+              AND status = 'sent'
+              AND hidden = 0
+        """, (
+            kst(),
+            market,
+            timeframe,
+            start_key
+        ))
+
+        if cursor.rowcount != 1:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "삭제 가능한 예약매수완료 "
+                    "기록이 없습니다."
+                )
+            )
+
+    log.info(
+        "예약매수완료 기록 삭제 | %s | %s | %s",
+        market,
+        timeframe,
+        start_key
+    )
+
+    return {
+        "success": True,
+        "message": "예약매수완료 기록을 삭제했습니다."
+    }
+
+
+# =========================================================
 # 예약매수 상태 조회
 # =========================================================
 
@@ -1051,6 +1230,9 @@ def get_reservation_states():
             SELECT *
             FROM buy_reservations
         """).fetchall()
+
+    # 삭제한 기록도 내부 상태에는 유지
+    # 동일 캔들 예약매수 중복 방지
 
     return {
         (
@@ -1084,7 +1266,7 @@ def get_pending_reservations():
 
 
 # =========================================================
-# 시장가 매수 완료 기록 조회
+# 시장가 매수완료 기록 조회
 # =========================================================
 
 def get_market_buy_records():
@@ -1095,6 +1277,7 @@ def get_market_buy_records():
             SELECT *
             FROM market_buy_requests
             WHERE status = 'sent'
+              AND hidden = 0
             ORDER BY updated_at DESC, rowid DESC
         """).fetchall()
 
@@ -1146,7 +1329,7 @@ def execute_buy_reservation(reservation):
             e
         )
 
-        # 캔들 조회 실패는 주문 전송 실패가 아니므로
+        # 종가 조회 실패는 주문 전송 실패가 아니므로
         # 대기 상태를 유지하고 다시 조회
 
         with order_db() as conn:
@@ -1447,11 +1630,29 @@ def buy_action(
             detail="업비트 KRW 종목만 가능합니다."
         )
 
-    # 예약취소는 매수 기능 비활성화 상태에서도 허용
+    # 예약취소 및 완료 기록 삭제는
+    # 매수 기능 비활성화 상태에서도 허용
 
     if data.action == "cancel":
 
         return cancel_buy_reservation(
+            data.market,
+            data.timeframe,
+            data.candle_start
+        )
+
+    if data.action == "delete_market":
+
+        return delete_market_buy_record(
+            data.market,
+            data.timeframe,
+            data.candle_start,
+            data.request_id
+        )
+
+    if data.action == "delete_reservation":
+
+        return delete_reservation_record(
             data.market,
             data.timeframe,
             data.candle_start
@@ -2268,8 +2469,6 @@ def analyze_candles(df, timeframe, price=None):
             candle
         )
 
-    # RSI 상한 상승 돌파 / 하한 하락 돌파
-
     apply_rsi_breakout_signals(periods, rsi)
 
     apply_ema_alignment_counters(periods, ema_map)
@@ -2313,8 +2512,6 @@ def analyze_candles(df, timeframe, price=None):
         "periods": recent,
         "last_three_patterns": recent,
         "rsi_values": [x["rsi"] for x in recent],
-
-        # 최근 표시 캔들 중 RSI 상승 또는 하락 돌파
 
         "rsi_range_pass": any(
             candle.get("rsi_breakout") is True
@@ -2514,8 +2711,6 @@ def get_signal_condition_checks(row, analysis=None):
     candles = analysis.get(
         "last_three_patterns"
     ) or []
-
-    # 최근 표시 캔들 중 RSI 상승 또는 하락 돌파 확인
 
     rsi_breakout = (
         any(
@@ -3675,7 +3870,7 @@ def last_three_pattern_html(
 
 
 # =========================================================
-# 시장가 매수 완료 기록 영역
+# 시장가 매수완료 기록 영역
 # =========================================================
 
 def market_buy_section(market_buy_records):
@@ -3699,6 +3894,21 @@ def market_buy_section(market_buy_records):
         )
 
         stop_loss = row.get("stop_loss")
+
+        request_id = html.escape(
+            str(row["request_id"]),
+            quote=True
+        )
+
+        attributes = buy_button_attributes(
+            market,
+            timeframe,
+            start
+        )
+
+        delete_disabled = (
+            "" if ORDER_DASHBOARD_PASSWORD else "disabled"
+        )
 
         boxes.append(f"""
         <div class="reservation-item market-buy-history-item">
@@ -3736,9 +3946,22 @@ def market_buy_section(market_buy_records):
 
             </div>
 
-            <span class="buy-completed-badge">
-                매수완료
-            </span>
+            <div class="buy-history-actions">
+
+                <span class="buy-completed-badge">
+                    매수완료
+                </span>
+
+                <button type="button"
+                        class="candle-buy-button history-delete-button"
+                        data-action="delete_market"
+                        data-request-id="{request_id}"
+                        {attributes}
+                        {delete_disabled}>
+                    삭제
+                </button>
+
+            </div>
 
         </div>
         """)
@@ -3778,6 +4001,7 @@ def market_buy_section(market_buy_records):
 # =========================================================
 
 def reservation_section(reservation_states):
+
     reservations = [
         row
         for row in reservation_states.values()
@@ -3788,13 +4012,17 @@ def reservation_section(reservation_states):
             "unknown",
             "failed"
         )
+        and not (
+            row["status"] == "sent"
+            and row.get("hidden", 0) == 1
+        )
     ]
 
     if not reservations:
         return ""
 
-    # 예약대기 및 처리 중인 종목을 먼저 표시
-    # 완료된 종목은 아래에 최신 완료 순서로 표시
+    # 예약대기 및 처리 중인 종목 먼저 표시
+    # 완료된 종목은 최신 완료 순으로 표시
 
     active_reservations = [
         row
@@ -3876,6 +4104,10 @@ def reservation_section(reservation_states):
             else "disabled"
         )
 
+        delete_disabled = (
+            "" if ORDER_DASHBOARD_PASSWORD else "disabled"
+        )
+
         error_html = ""
 
         if row.get("error_message"):
@@ -3916,10 +4148,22 @@ def reservation_section(reservation_states):
 
             status_html = ""
 
-            action_html = """
-            <span class="buy-completed-badge">
-                예약매수완료
-            </span>
+            action_html = f"""
+            <div class="buy-history-actions">
+
+                <span class="buy-completed-badge">
+                    예약매수완료
+                </span>
+
+                <button type="button"
+                        class="candle-buy-button history-delete-button"
+                        data-action="delete_reservation"
+                        {attributes}
+                        {delete_disabled}>
+                    삭제
+                </button>
+
+            </div>
             """
 
         else:
@@ -5808,6 +6052,32 @@ section {margin-bottom:11px;}
 }
 
 
+/* ======================================================
+   완료 기록 삭제 버튼
+   ====================================================== */
+
+.buy-history-actions {
+    flex:0 0 auto;
+    display:flex;
+    align-items:center;
+    justify-content:flex-end;
+    gap:5px;
+}
+
+.history-delete-button {
+    flex:0 0 auto;
+    width:42px;
+    min-width:42px;
+    height:28px;
+    color:#fff;
+    background:#a83242;
+    border:1px solid #ff6575;
+    font-size:10px;
+    font-weight:900;
+    border-radius:4px;
+}
+
+
 /* 매수 버튼 모바일 */
 
 @media (max-width:600px) {
@@ -5854,6 +6124,17 @@ section {margin-bottom:11px;}
     .buy-history-detail {
         gap:3px 6px;
     }
+
+    .buy-history-actions {
+        gap:4px;
+    }
+
+    .history-delete-button {
+        width:34px;
+        min-width:34px;
+        height:26px;
+        font-size:9px;
+    }
 }
 
 
@@ -5878,6 +6159,13 @@ section {margin-bottom:11px;}
     }
 
     .buy-completed-badge {
+        font-size:8px;
+    }
+
+    .history-delete-button {
+        width:30px;
+        min-width:30px;
+        height:24px;
         font-size:8px;
     }
 }
@@ -5948,7 +6236,9 @@ let orderProcessing = false;
 const actionLabels = {
     market: "시장가 매수",
     reserve: "예약매수",
-    cancel: "예약취소"
+    cancel: "예약취소",
+    delete_market: "시장가 매수 기록 삭제",
+    delete_reservation: "예약매수 기록 삭제"
 };
 
 function timeframeLabel(timeframe) {
@@ -5982,6 +6272,14 @@ document.addEventListener("click", async function(event) {
         return;
     }
 
+    if (
+        action === "delete_market" &&
+        !button.dataset.requestId
+    ) {
+        window.alert("매수 기록 식별자가 없습니다.");
+        return;
+    }
+
     const label = actionLabels[action] || action;
 
     const candleTime = candleStart
@@ -6010,6 +6308,24 @@ document.addEventListener("click", async function(event) {
         message +=
             "해당 캔들의 예약매수를 " +
             "취소하시겠습니까?";
+
+    } else if (action === "delete_market") {
+
+        message +=
+            "시장가 매수완료 기록을 삭제하시겠습니까?" +
+            "\\n\\n" +
+            "실제 매수 주문에는 영향을 주지 않습니다.";
+
+    } else if (action === "delete_reservation") {
+
+        message +=
+            "예약매수완료 기록을 삭제하시겠습니까?" +
+            "\\n\\n" +
+            "실제 매수 주문에는 영향을 주지 않습니다.";
+
+    } else {
+
+        return;
     }
 
     if (!window.confirm(message)) {
@@ -6026,13 +6342,24 @@ document.addEventListener("click", async function(event) {
 
     try {
 
-        const requestId = (
-            window.crypto &&
-            typeof window.crypto.randomUUID === "function"
-        )
-            ? window.crypto.randomUUID()
-            : String(Date.now()) + "-" +
-              Math.random().toString(36).slice(2);
+        let requestId;
+
+        if (action === "delete_market") {
+
+            // 삭제 대상의 기존 주문 식별자를 그대로 사용
+
+            requestId = button.dataset.requestId;
+
+        } else {
+
+            requestId = (
+                window.crypto &&
+                typeof window.crypto.randomUUID === "function"
+            )
+                ? window.crypto.randomUUID()
+                : String(Date.now()) + "-" +
+                  Math.random().toString(36).slice(2);
+        }
 
         const response = await fetch("/buy_action", {
 
@@ -6062,7 +6389,7 @@ document.addEventListener("click", async function(event) {
         } catch (_) {
             throw new Error(
                 "서버 응답을 확인할 수 없습니다. " +
-                "주문 상태를 먼저 확인하세요."
+                "처리 상태를 먼저 확인하세요."
             );
         }
 
@@ -6154,13 +6481,15 @@ def dashboard(
             </div>
             """
 
-        # BTC 시황 아래 시장가 매수 완료 기록
+        # BTC 시황 아래 시장가 매수완료 기록
+        # 삭제하지 않은 기록만 표시
 
         content += market_buy_section(
             market_buy_records
         )
 
         # 예약매수 대기 및 완료 기록
+        # 완료 기록은 개별 삭제 가능
 
         content += reservation_section(
             reservation_states
@@ -6239,7 +6568,9 @@ def scheduler():
 @app.on_event("startup")
 def startup():
 
-    # 예약매수 DB 초기화
+    # 기존 예약매수 DB 유지
+    # 완료 기록 삭제 필드 자동 추가
+    # 프로그램 재시작 시 기록 초기화하지 않음
 
     init_order_db()
 
@@ -6363,6 +6694,12 @@ def startup():
     log.info("예약대기 종목 우선 표시")
     log.info("완료 기록은 최신 완료 순으로 표시")
     log.info("매수완료 기준: 웹훅 HTTP 2xx 정상 응답")
+
+    log.info("시장가 매수완료 기록 개별 삭제 가능")
+    log.info("예약매수완료 기록 개별 삭제 가능")
+    log.info("삭제한 기록은 재시작 후에도 화면에서 제외")
+    log.info("삭제한 내부 주문 이력은 중복 방지를 위해 유지")
+    log.info("자동 초기화 및 자동 삭제 기능 없음")
 
     if not ORDER_DASHBOARD_PASSWORD:
 
