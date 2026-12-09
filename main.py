@@ -154,7 +154,7 @@ USE_EMA_BEARISH_ALIGNMENT = "Y"
 # EMA 정배열 / 역배열 카운팅
 # =========================================================
 
-ALIGNMENT_SIGNAL_MIN_CANDLES = 10
+ALIGNMENT_SIGNAL_MIN_CANDLES = 20
 ALIGNMENT_SIGNAL_MAX_CANDLES = 200
 
 
