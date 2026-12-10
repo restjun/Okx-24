@@ -929,6 +929,9 @@ def get_order_candle(market, timeframe, candle_start):
 # HTTP 응답 오류 및 연결 오류는 서버 로그에만 기록
 # 웹훅 전송 시도 후 완료 기록 저장
 # 자동 재전송 없음
+#
+# 변동률 0% 이하일 경우 웹훅 전송하지 않음
+# 시장가 및 예약매수 모두 매수미전송 기록 저장
 # =========================================================
 
 def send_buy_webhook(market, stop_loss):
@@ -940,6 +943,31 @@ def send_buy_webhook(market, stop_loss):
 
     if not math.isfinite(stop_loss):
         return "failed", "변동률 계산 오류"
+
+    # =====================================================
+    # 추가: 마이너스 및 0% 캔들 매수 방지
+    #
+    # 시장가 매수: 선택한 캔들 변동률
+    # 예약매수: 해당 캔들 확정 종가 변동률
+    #
+    # 0% 이하이면 실제 웹훅을 전송하지 않음
+    # 기존 DB에 failed 상태로 기록
+    # =====================================================
+
+    if stop_loss <= 0:
+
+        error_message = (
+            f"캔들 변동률 {stop_loss:.2f}%: "
+            "0% 이하로 매수 미전송"
+        )
+
+        log.warning(
+            "BUY WEBHOOK 미전송 | %s | stop_loss=%s",
+            market,
+            stop_loss
+        )
+
+        return "failed", error_message
 
     payload = {
         "Action": "Buy",
@@ -1189,7 +1217,7 @@ def cancel_buy_reservation(
 
 
 # =========================================================
-# 시장가 매수완료 기록 삭제
+# 시장가 매수완료 / 매수미전송 기록 삭제
 # =========================================================
 
 def delete_market_buy_record(
@@ -1213,6 +1241,8 @@ def delete_market_buy_record(
 
     with order_db() as conn:
 
+        # 매수완료 및 매수미전송 기록 삭제 허용
+
         cursor = conn.execute("""
             UPDATE market_buy_requests
 
@@ -1223,7 +1253,7 @@ def delete_market_buy_record(
               AND market = ?
               AND timeframe = ?
               AND candle_start = ?
-              AND status = 'sent'
+              AND status IN ('sent', 'failed')
               AND hidden = 0
         """, (
             kst(),
@@ -1237,13 +1267,13 @@ def delete_market_buy_record(
             raise HTTPException(
                 status_code=409,
                 detail=(
-                    "삭제 가능한 시장가 매수완료 "
+                    "삭제 가능한 시장가 매수 "
                     "기록이 없습니다."
                 )
             )
 
     log.info(
-        "시장가 매수완료 기록 삭제 | %s | %s | %s",
+        "시장가 매수 기록 삭제 | %s | %s | %s",
         market,
         timeframe,
         request_id
@@ -1251,12 +1281,12 @@ def delete_market_buy_record(
 
     return {
         "success": True,
-        "message": "시장가 매수완료 기록을 삭제했습니다."
+        "message": "시장가 매수 기록을 삭제했습니다."
     }
 
 
 # =========================================================
-# 예약매수완료 기록 삭제
+# 예약매수완료 / 매수미전송 기록 삭제
 # =========================================================
 
 def delete_reservation_record(
@@ -1273,6 +1303,8 @@ def delete_reservation_record(
 
     with order_db() as conn:
 
+        # 예약매수완료 및 매수미전송 기록 삭제 허용
+
         cursor = conn.execute("""
             UPDATE buy_reservations
 
@@ -1282,7 +1314,7 @@ def delete_reservation_record(
             WHERE market = ?
               AND timeframe = ?
               AND candle_start = ?
-              AND status = 'sent'
+              AND status IN ('sent', 'failed')
               AND hidden = 0
         """, (
             kst(),
@@ -1295,13 +1327,13 @@ def delete_reservation_record(
             raise HTTPException(
                 status_code=409,
                 detail=(
-                    "삭제 가능한 예약매수완료 "
+                    "삭제 가능한 예약매수 "
                     "기록이 없습니다."
                 )
             )
 
     log.info(
-        "예약매수완료 기록 삭제 | %s | %s | %s",
+        "예약매수 기록 삭제 | %s | %s | %s",
         market,
         timeframe,
         start_key
@@ -1309,7 +1341,7 @@ def delete_reservation_record(
 
     return {
         "success": True,
-        "message": "예약매수완료 기록을 삭제했습니다."
+        "message": "예약매수 기록을 삭제했습니다."
     }
 
 
@@ -1476,15 +1508,16 @@ def execute_buy_reservation(reservation):
         final_change
     )
 
-    # 웹훅 전송 시도
-    # HTTP 응답 성공 여부를 완료 조건으로 사용하지 않음
+    # 종가 변동률이 0% 이하이면
+    # send_buy_webhook에서 전송하지 않고 failed 반환
+    # 양수인 경우 기존 방식대로 웹훅 전송
 
     status, error_message = send_buy_webhook(
         market,
         final_change
     )
 
-    # 웹훅 전송 시도 후 예약매수완료 저장
+    # 예약매수완료 또는 매수미전송 기록 저장
 
     with order_db() as conn:
 
@@ -1742,6 +1775,7 @@ def execute_market_buy(
         )
 
     # 웹훅 전송 전에 선택 캔들 변동률 저장
+    # 마이너스 및 0% 변동률도 그대로 DB 저장
 
     with order_db() as conn:
 
@@ -1778,16 +1812,15 @@ def execute_market_buy(
         kst()
     )
 
-    # 선택한 캔들의 변동률을 stop_loss로 전송
-    # 실제 매수는 현재 시간의 시장가 주문
+    # 선택한 캔들의 변동률이 양수인 경우 웹훅 전송
+    # 0% 이하이면 전송하지 않고 매수미전송 처리
 
     status, error_message = send_buy_webhook(
         market,
         stop_loss
     )
 
-    # 웹훅 응답 여부와 관계없이
-    # 전송 시도 완료 기록 저장
+    # 매수완료 또는 매수미전송 기록 저장
 
     completed_at = kst()
 
@@ -1815,7 +1848,7 @@ def execute_market_buy(
         stop_loss
     )
 
-    # 전송 전 설정 또는 변동률 오류만 처리
+    # 변동률 0% 이하 및 전송 전 설정 오류만 처리
     # 웹훅 응답 및 연결 오류는 여기서 실패 처리하지 않음
 
     if status != "sent":
@@ -4240,7 +4273,24 @@ def market_buy_section(market_buy_records):
                 "buy-completed-badge buy-failed-badge"
             )
 
-            delete_html = ""
+            # 추가: 시장가 매수미전송 삭제 버튼
+
+            if status == "failed":
+
+                delete_html = f"""
+                <button type="button"
+                        class="candle-buy-button history-delete-button"
+                        data-action="delete_market"
+                        data-request-id="{request_id}"
+                        {attributes}
+                        {delete_disabled}>
+                    삭제
+                </button>
+                """
+
+            else:
+
+                delete_html = ""
 
         completed_html = ""
 
@@ -4370,7 +4420,7 @@ def reservation_section(reservation_states):
             "failed"
         )
         and not (
-            row["status"] == "sent"
+            row["status"] in ("sent", "failed")
             and row.get("hidden", 0) == 1
         )
     ]
@@ -4466,7 +4516,7 @@ def reservation_section(reservation_states):
         error_html = ""
 
         # 웹훅 오류는 표시하지 않음
-        # 종가 조회 대기 등 실제 전송 전 오류만 표시
+        # 종가 조회 대기 및 전송 전 오류만 표시
 
         if status in ("pending", "failed"):
 
@@ -4532,6 +4582,50 @@ def reservation_section(reservation_states):
             </div>
             """
 
+        elif status == "failed":
+
+            # 추가: 예약매수 미전송 기록에
+            # 확정 종가 변동률 및 삭제 버튼 표시
+
+            processed_at = html.escape(
+                str(row.get("updated_at") or "-")
+            )
+
+            completed_html = f"""
+            <div class="buy-history-detail">
+
+                <span>
+                    처리: {processed_at}
+                </span>
+
+                <span>
+                    종가 변동률:
+                    {fmt_change(row.get("final_change"))}
+                </span>
+
+            </div>
+            """
+
+            status_html = ""
+
+            action_html = f"""
+            <div class="buy-history-actions">
+
+                <span class="buy-completed-badge buy-failed-badge">
+                    매수미전송
+                </span>
+
+                <button type="button"
+                        class="candle-buy-button history-delete-button"
+                        data-action="delete_reservation"
+                        {attributes}
+                        {delete_disabled}>
+                    삭제
+                </button>
+
+            </div>
+            """
+
         else:
 
             action_html = f"""
@@ -4544,11 +4638,21 @@ def reservation_section(reservation_states):
             </button>
             """
 
-        item_css = (
-            "reservation-item reservation-completed-item"
-            if status == "sent"
-            else "reservation-item"
-        )
+        if status == "sent":
+
+            item_css = (
+                "reservation-item reservation-completed-item"
+            )
+
+        elif status == "failed":
+
+            item_css = (
+                "reservation-item market-buy-failed-item"
+            )
+
+        else:
+
+            item_css = "reservation-item"
 
         boxes.append(f"""
         <div class="{item_css}">
@@ -6452,7 +6556,7 @@ section {margin-bottom:11px;}
 
 
 /* ======================================================
-   완료 기록 삭제 버튼
+   완료 및 미전송 기록 삭제 버튼
    ====================================================== */
 
 .buy-history-actions {
@@ -6709,14 +6813,14 @@ document.addEventListener("click", async function(event) {
     } else if (action === "delete_market") {
 
         message +=
-            "시장가 매수완료 기록을 삭제하시겠습니까?" +
+            "시장가 매수 기록을 삭제하시겠습니까?" +
             "\\n\\n" +
             "실제 매수 주문에는 영향을 주지 않습니다.";
 
     } else if (action === "delete_reservation") {
 
         message +=
-            "예약매수완료 기록을 삭제하시겠습니까?" +
+            "예약매수 기록을 삭제하시겠습니까?" +
             "\\n\\n" +
             "실제 매수 주문에는 영향을 주지 않습니다.";
 
@@ -6829,6 +6933,7 @@ document.addEventListener("click", async function(event) {
 
         // 웹훅 응답 실패가 아닌
         // 대시보드 자체 요청 오류만 표시
+        // 변동률 0% 이하 매수미전송 안내 포함
 
         window.alert(
             error.message ||
@@ -6980,7 +7085,7 @@ def startup():
 
     # 기존 DB 기록 유지
     # 필요한 필드만 자동 추가
-    # 재시작 시 완료 기록 초기화하지 않음
+    # 재시작 시 완료 및 미전송 기록 초기화하지 않음
 
     init_order_db()
 
@@ -7109,7 +7214,7 @@ def startup():
     log.info("예약대기 종목 우선 표시")
     log.info("시장가 매수 기록은 최신 요청 순으로 표시")
 
-    # 변경된 웹훅 완료 처리 기준
+    # 웹훅 완료 처리 기준
 
     log.info("매수완료 기준: 웹훅 전송 시도 완료")
     log.info("매수 서버의 HTTP 응답 성공 여부 무관")
@@ -7118,8 +7223,19 @@ def startup():
     log.info("웹훅 자동 재전송 없음")
     log.info("매수완료는 실제 거래소 체결 확인을 의미하지 않음")
 
+    # 추가: 변동률 0% 이하 매수 방지
+
+    log.info("시장가 매수: 선택 캔들 변동률 0% 이하 매수미전송")
+    log.info("예약매수: 확정 종가 변동률 0% 이하 매수미전송")
+    log.info("변동률 0% 이하이면 웹훅 전송하지 않음")
+    log.info("매수미전송 기록에 캔들 변동률 및 처리시간 저장")
+
+    # 완료 및 미전송 기록 삭제
+
     log.info("시장가 매수완료 기록 개별 삭제 가능")
     log.info("예약매수완료 기록 개별 삭제 가능")
+    log.info("시장가 매수미전송 기록 개별 삭제 가능")
+    log.info("예약매수 미전송 기록 개별 삭제 가능")
     log.info("삭제한 기록은 재시작 후에도 화면에서 제외")
     log.info("삭제한 내부 주문 이력은 중복 방지를 위해 유지")
     log.info("자동 초기화 및 자동 삭제 기능 없음")
