@@ -101,8 +101,8 @@ security = HTTPBasic(auto_error=False)
 # =========================================================
 
 USE_TIMEFRAME_15M = "N"
-USE_TIMEFRAME_1H = "Y"
-USE_TIMEFRAME_4H = "N"
+USE_TIMEFRAME_1H = "N"
+USE_TIMEFRAME_4H = "Y"
 USE_TIMEFRAME_1D = "N"
 
 TIMEFRAME_LABEL = {
@@ -143,7 +143,7 @@ EMA_LONG_PERIOD = 200
 
 USE_EMA_5 = "Y"
 USE_EMA_10 = "Y"
-USE_EMA_20 = "Y"
+USE_EMA_20 = "N"
 USE_EMA_50 = "N"
 
 USE_EMA_BULLISH_ALIGNMENT = "Y"
@@ -154,7 +154,7 @@ USE_EMA_BEARISH_ALIGNMENT = "Y"
 # EMA 정배열 / 역배열 카운팅
 # =========================================================
 
-ALIGNMENT_SIGNAL_MIN_CANDLES = 20
+ALIGNMENT_SIGNAL_MIN_CANDLES = 1
 ALIGNMENT_SIGNAL_MAX_CANDLES = 200
 
 
