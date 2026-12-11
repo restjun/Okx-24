@@ -147,7 +147,7 @@ USE_EMA_20 = "N"
 USE_EMA_50 = "N"
 
 USE_EMA_BULLISH_ALIGNMENT = "Y"
-USE_EMA_BEARISH_ALIGNMENT = "Y"
+USE_EMA_BEARISH_ALIGNMENT = "N"
 
 
 # =========================================================
