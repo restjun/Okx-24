@@ -36,7 +36,7 @@ UTC = ZoneInfo("UTC")
 # 사용자 설정
 # =========================================================
 TOP_N = 20
-SHOW_TOP_LIST = "Y"
+SHOW_TOP_LIST = "N"
 UPDATE_MINUTES = 1
 DAILY_CHANGE_MIN = 0.0
 USE_BTC_VOLUME_FILTER = "N"
@@ -126,7 +126,7 @@ USE_SIGNAL_EMA_ALIGNMENT = "Y"
 USE_SIGNAL_EMA_BEARISH_BULLISH = "Y"
 USE_SIGNAL_VOLUME_COMPARE = "N"
 USE_SIGNAL_EMA_ALIGNMENT_COUNT_CHECKLIST = "N"
-SHOW_SIGNAL_CHECKLIST = "Y"
+SHOW_SIGNAL_CHECKLIST = "N"
 
 # =========================================================
 # 전역 데이터
