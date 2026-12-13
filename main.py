@@ -68,8 +68,8 @@ security = HTTPBasic(auto_error=False)
 # 시간봉별 사용 설정
 # =========================================================
 USE_TIMEFRAME_15M = "N"
-USE_TIMEFRAME_1H = "Y"
-USE_TIMEFRAME_4H = "N"
+USE_TIMEFRAME_1H = "N"
+USE_TIMEFRAME_4H = "Y"
 USE_TIMEFRAME_1D = "N"
 TIMEFRAME_LABEL = {"15m": "15분", "1h": "1시간", "4h": "4시간", "1d": "일봉"}
 TIMEFRAME_MINUTES = {"15m": 15, "1h": 60, "4h": 240, "1d": 1440}
@@ -89,7 +89,7 @@ EMA_FAST_PERIOD = 10
 EMA_MIDDLE_PERIOD = 20
 EMA_SLOW_PERIOD = 50
 EMA_LONG_PERIOD = 200
-USE_EMA_5 = "N"
+USE_EMA_5 = "Y"
 USE_EMA_10 = "Y"
 USE_EMA_20 = "Y"
 USE_EMA_50 = "N"
@@ -100,7 +100,7 @@ USE_EMA_BEARISH_ALIGNMENT = "N"
 # EMA 정배열 / 역배열 카운팅
 # =========================================================
 ALIGNMENT_SIGNAL_MIN_CANDLES = 1
-ALIGNMENT_SIGNAL_MAX_CANDLES = 100
+ALIGNMENT_SIGNAL_MAX_CANDLES = 10
 
 # =========================================================
 # EMA 크로스 복수 설정
