@@ -105,8 +105,8 @@ ALIGNMENT_SIGNAL_MAX_CANDLES = 100
 # =========================================================
 # EMA 크로스 복수 설정
 # =========================================================
-EMA_CROSS_FAST_PERIODS = [5]
-EMA_CROSS_SLOW_PERIODS = [20]
+EMA_CROSS_FAST_PERIODS = [1]
+EMA_CROSS_SLOW_PERIODS = [10]
 DISPLAY_CANDLE_COUNT = 6
 CONSECUTIVE_CANDLE_MIN = 3
 CONSECUTIVE_BULLISH_MIN = 2
