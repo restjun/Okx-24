@@ -35,7 +35,7 @@ UTC = ZoneInfo("UTC")
 # =========================================================
 # 사용자 설정
 # =========================================================
-TOP_N = 30
+TOP_N = 100
 SHOW_TOP_LIST = "N"
 UPDATE_MINUTES = 1
 DAILY_CHANGE_MIN = 0.0
@@ -89,10 +89,10 @@ EMA_FAST_PERIOD = 10
 EMA_MIDDLE_PERIOD = 20
 EMA_SLOW_PERIOD = 50
 EMA_LONG_PERIOD = 200
-USE_EMA_5 = "Y"
-USE_EMA_10 = "Y"
+USE_EMA_5 = "N"
+USE_EMA_10 = "N"
 USE_EMA_20 = "Y"
-USE_EMA_50 = "N"
+USE_EMA_50 = "Y"
 USE_EMA_BULLISH_ALIGNMENT = "Y"
 USE_EMA_BEARISH_ALIGNMENT = "N"
 
@@ -100,7 +100,7 @@ USE_EMA_BEARISH_ALIGNMENT = "N"
 # EMA 정배열 / 역배열 카운팅
 # =========================================================
 ALIGNMENT_SIGNAL_MIN_CANDLES = 1
-ALIGNMENT_SIGNAL_MAX_CANDLES = 20
+ALIGNMENT_SIGNAL_MAX_CANDLES = 400
 
 # =========================================================
 # EMA 크로스 복수 설정
@@ -122,7 +122,7 @@ VOLUME_CANDLE_COUNT = 73
 # =========================================================
 USE_SIGNAL_DAILY_CHANGE = "Y"
 USE_SIGNAL_RSI_RANGE = "N"
-USE_SIGNAL_EMA_ALIGNMENT = "N"
+USE_SIGNAL_EMA_ALIGNMENT = "Y"
 USE_SIGNAL_EMA_BEARISH_BULLISH = "Y"
 USE_SIGNAL_VOLUME_COMPARE = "N"
 USE_SIGNAL_EMA_ALIGNMENT_COUNT_CHECKLIST = "Y"
