@@ -93,7 +93,7 @@ USE_EMA_5 = "Y"
 USE_EMA_10 = "Y"
 USE_EMA_20 = "Y"
 USE_EMA_50 = "N"
-USE_EMA_BULLISH_ALIGNMENT = "N"
+USE_EMA_BULLISH_ALIGNMENT = "Y"
 USE_EMA_BEARISH_ALIGNMENT = "Y"
 
 # =========================================================
@@ -126,7 +126,7 @@ USE_SIGNAL_EMA_ALIGNMENT = "Y"
 USE_SIGNAL_EMA_BEARISH_BULLISH = "Y"
 USE_SIGNAL_VOLUME_COMPARE = "N"
 USE_SIGNAL_EMA_ALIGNMENT_COUNT_CHECKLIST = "N"
-SHOW_SIGNAL_CHECKLIST = "N"
+SHOW_SIGNAL_CHECKLIST = "Y"
 
 # =========================================================
 # 전역 데이터
