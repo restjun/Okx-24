@@ -1186,6 +1186,7 @@ def analyze_candles(df, timeframe, price=None):
             enabled_values.append(result[key])
     current_bullish = latest["close"] > latest["open"]
     previous_bullish = bool(previous and previous["close"] > previous["open"])
+
     def consecutive_count(condition):
         count = 0
         for candle in reversed(periods):
@@ -1193,6 +1194,7 @@ def analyze_candles(df, timeframe, price=None):
                 break
             count += 1
         return count
+
     result.update({"periods": recent, "last_three_patterns": recent, "rsi_values": [x["rsi"] for x in recent],
                    "rsi_range_pass": any(candle.get("rsi_breakout") is True for candle in recent),
                    "ema_alignment": check_ema_alignment_values(enabled_values),
@@ -1245,7 +1247,7 @@ def get_signal_conditions():
         ("rsi_range", f"최근 {DISPLAY_CANDLE_COUNT}개 봉 중 RSI {RSI_RANGE_MAX} 상승 돌파 또는 RSI {RSI_RANGE_MIN} 하락 돌파 1회 이상", USE_SIGNAL_RSI_RANGE),
         ("ema_alignment", get_ema_condition_text(), USE_SIGNAL_EMA_ALIGNMENT),
         ("ema_alignment_count", f"EMA 배열 카운팅 {ALIGNMENT_SIGNAL_MIN_CANDLES}~{ALIGNMENT_SIGNAL_MAX_CANDLES}", USE_SIGNAL_EMA_ALIGNMENT),
-        ("ema_bullish_candle", f"최근 {DISPLAY_CANDLE_COUNT}개 봉 중 골든/데드크로스 실제 발생 1회 이상 ({combinations})", USE_SIGNAL_EMA_BEARISH_BULLISH),
+        ("ema_bullish_candle", f"최근 {DISPLAY_CANDLE_COUNT}개 봉 중 골든크로스 실제 발생 1회 이상 ({combinations})", USE_SIGNAL_EMA_BEARISH_BULLISH),
         ("volume_compare", "24H 거래대금 > -1일 거래대금", USE_SIGNAL_VOLUME_COMPARE)
     ]
 
@@ -1255,6 +1257,8 @@ def get_signal_condition_keys():
 
 # =========================================================
 # SIGNAL 조건 판정
+# 골든크로스만 SIGNAL 조건 통과
+# 데드크로스는 SIGNAL 조건에서 제외
 # =========================================================
 def get_signal_condition_checks(row, analysis=None):
     if analysis is None:
@@ -1284,7 +1288,13 @@ def get_signal_condition_checks(row, analysis=None):
     cross_results = []
     for fast, slow in get_ema_pairs():
         key = f"ema_cross_{fast}_{slow}"
-        checks[key] = (any(candle.get(f"ema_golden_cross_{fast}_{slow}") is True or candle.get(f"ema_death_cross_{fast}_{slow}") is True for candle in candles) if candles else None)
+
+        # 수정: 골든크로스 발생만 SIGNAL 조건으로 사용
+        checks[key] = (any(
+            candle.get(f"ema_golden_cross_{fast}_{slow}") is True
+            for candle in candles
+        ) if candles else None)
+
         cross_results.append(checks[key])
     checks["ema_bullish_candle"] = any(v is True for v in cross_results) if candles else None
     return checks
@@ -1907,7 +1917,7 @@ def signal_checklist_html(row, timeframe, analysis):
                 items.append(("ema_alignment_count", f"EMA 배열 카운팅 {ALIGNMENT_SIGNAL_MIN_CANDLES}~{ALIGNMENT_SIGNAL_MAX_CANDLES}"))
     if USE_SIGNAL_EMA_BEARISH_BULLISH == "Y":
         for fast, slow in get_ema_pairs():
-            items.append((f"ema_cross_{fast}_{slow}", f"최근 {DISPLAY_CANDLE_COUNT}개 봉 EMA{fast} ↔ EMA{slow} 골든/데드크로스 발생"))
+            items.append((f"ema_cross_{fast}_{slow}", f"최근 {DISPLAY_CANDLE_COUNT}개 봉 EMA{fast} ↔ EMA{slow} 골든크로스 발생"))
     if not items:
         return ""
     boxes = []
