@@ -100,7 +100,7 @@ USE_EMA_BEARISH_ALIGNMENT = "N"
 # EMA 정배열 / 역배열 카운팅
 # =========================================================
 ALIGNMENT_SIGNAL_MIN_CANDLES = 50
-ALIGNMENT_SIGNAL_MAX_CANDLES = 200
+ALIGNMENT_SIGNAL_MAX_CANDLES = 400
 
 # =========================================================
 # EMA 크로스 복수 설정
