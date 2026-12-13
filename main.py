@@ -94,7 +94,7 @@ USE_EMA_10 = "N"
 USE_EMA_20 = "Y"
 USE_EMA_50 = "Y"
 USE_EMA_BULLISH_ALIGNMENT = "Y"
-USE_EMA_BEARISH_ALIGNMENT = "N"
+USE_EMA_BEARISH_ALIGNMENT = "Y"
 
 # =========================================================
 # EMA 정배열 / 역배열 카운팅
