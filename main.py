@@ -68,8 +68,8 @@ security = HTTPBasic(auto_error=False)
 # 시간봉별 사용 설정
 # =========================================================
 USE_TIMEFRAME_15M = "N"
-USE_TIMEFRAME_1H = "N"
-USE_TIMEFRAME_4H = "Y"
+USE_TIMEFRAME_1H = "Y"
+USE_TIMEFRAME_4H = "N"
 USE_TIMEFRAME_1D = "N"
 TIMEFRAME_LABEL = {"15m": "15분", "1h": "1시간", "4h": "4시간", "1d": "일봉"}
 TIMEFRAME_MINUTES = {"15m": 15, "1h": 60, "4h": 240, "1d": 1440}
