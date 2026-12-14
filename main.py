@@ -35,7 +35,7 @@ UTC = ZoneInfo("UTC")
 # =========================================================
 # 사용자 설정
 # =========================================================
-TOP_N = 30
+TOP_N = 20
 SHOW_TOP_LIST = "N"
 UPDATE_MINUTES = 1
 DAILY_CHANGE_MIN = 0.0
@@ -106,7 +106,7 @@ ALIGNMENT_SIGNAL_MAX_CANDLES = 200
 # EMA 크로스 복수 설정
 # =========================================================
 EMA_CROSS_FAST_PERIODS = [2]
-EMA_CROSS_SLOW_PERIODS = [50,200]
+EMA_CROSS_SLOW_PERIODS = [50]
 DISPLAY_CANDLE_COUNT = 6
 CONSECUTIVE_CANDLE_MIN = 3
 CONSECUTIVE_BULLISH_MIN = 2
