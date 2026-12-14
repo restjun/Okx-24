@@ -70,7 +70,6 @@ MAX_RETRIES = 20
 AUTO_BUY_DEFAULT = 0
 AUTO_BUY_STOP_LOSS = 10
 
-# 캔들 마감 이후 자동매수 허용 시간
 AUTO_BUY_MAX_DELAY_SECONDS = 60
 
 
@@ -93,19 +92,14 @@ STOP_LOSS_OPTIONS = tuple(range(1, 11))
 RESERVATION_CHECK_SECONDS = 2
 RESERVATION_CLOSE_DELAY = 2
 
-ORDER_DB_FILE = os.getenv(
-    "ORDER_DB_FILE",
-    "reservations.db"
-)
+ORDER_DB_FILE = os.getenv("ORDER_DB_FILE", "reservations.db")
 
 ORDER_DASHBOARD_USERNAME = os.getenv(
-    "ORDER_DASHBOARD_USERNAME",
-    "pjj2093"
+    "ORDER_DASHBOARD_USERNAME", "pjj2093"
 )
 
 ORDER_DASHBOARD_PASSWORD = os.getenv(
-    "ORDER_DASHBOARD_PASSWORD",
-    "0614"
+    "ORDER_DASHBOARD_PASSWORD", "0614"
 )
 
 security = HTTPBasic(auto_error=False)
@@ -264,10 +258,7 @@ def get_cached_dataframe(market, timeframe, loader):
 
     with candle_cache_lock:
         if not df.empty:
-            df = candle_cache.setdefault(
-                key,
-                df.copy(deep=True)
-            )
+            df = candle_cache.setdefault(key, df.copy(deep=True))
 
     return df.copy(deep=True)
 
@@ -277,9 +268,7 @@ def get_cached_dataframe(market, timeframe, loader):
 # =========================================================
 
 def kst():
-    return datetime.now(KST).strftime(
-        "%Y-%m-%d %H:%M:%S"
-    )
+    return datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def get_active_timeframes():
@@ -290,17 +279,11 @@ def get_active_timeframes():
         ("15m", USE_TIMEFRAME_15M)
     ]
 
-    return [
-        tf for tf, use in settings
-        if use == "Y"
-    ]
+    return [tf for tf, use in settings if use == "Y"]
 
 
 def get_timeframe_label(timeframe):
-    return TIMEFRAME_LABEL.get(
-        timeframe,
-        timeframe
-    )
+    return TIMEFRAME_LABEL.get(timeframe, timeframe)
 
 
 def get_ema_settings():
@@ -336,19 +319,12 @@ def get_ema_condition_text():
     conditions = []
 
     if USE_EMA_BULLISH_ALIGNMENT == "Y":
-        conditions.append(
-            " > ".join(enabled) + " 정배열"
-        )
+        conditions.append(" > ".join(enabled) + " 정배열")
 
     if USE_EMA_BEARISH_ALIGNMENT == "Y":
-        conditions.append(
-            " < ".join(enabled) + " 역배열"
-        )
+        conditions.append(" < ".join(enabled) + " 역배열")
 
-    return (
-        " 또는 ".join(conditions)
-        or "EMA 배열 조건 사용 안 함"
-    )
+    return " 또는 ".join(conditions) or "EMA 배열 조건 사용 안 함"
 
 
 # =========================================================
@@ -376,13 +352,10 @@ def get_candle_start(now, timeframe):
         anchor -= timedelta(days=1)
 
     count = int(
-        (now - anchor).total_seconds()
-        // (minutes * 60)
+        (now - anchor).total_seconds() // (minutes * 60)
     )
 
-    return anchor + timedelta(
-        minutes=count * minutes
-    )
+    return anchor + timedelta(minutes=count * minutes)
 
 
 # =========================================================
@@ -408,16 +381,11 @@ def retry(func, *args, **kwargs):
 
             r = func(*args, **kwargs)
 
-            if (
-                not hasattr(r, "status_code")
-                or r.status_code == 200
-            ):
+            if not hasattr(r, "status_code") or r.status_code == 200:
                 return r
 
             if r.status_code == 429:
-                time.sleep(
-                    min(RATE_LIMIT_WAIT * (n + 1), 60)
-                )
+                time.sleep(min(RATE_LIMIT_WAIT * (n + 1), 60))
 
             elif r.status_code >= 500:
                 time.sleep(min(2 * (n + 1), 30))
@@ -452,7 +420,6 @@ def api_json(url, params=None):
 
     try:
         return r.json()
-
     except Exception:
         return None
 
@@ -465,10 +432,7 @@ def sort_dataframe(df, count=None):
     if df is None or df.empty:
         return pd.DataFrame()
 
-    df = (
-        df.sort_values("datetime")
-        .drop_duplicates("datetime")
-    )
+    df = df.sort_values("datetime").drop_duplicates("datetime")
 
     if count is not None:
         df = df.tail(count)
@@ -479,7 +443,6 @@ def sort_dataframe(df, count=None):
 def number(value):
     try:
         return float(value) if pd.notna(value) else None
-
     except (TypeError, ValueError):
         return None
 
@@ -541,17 +504,12 @@ def require_order_auth(
 
 @contextmanager
 def order_db():
-    conn = sqlite3.connect(
-        ORDER_DB_FILE,
-        timeout=10
-    )
-
+    conn = sqlite3.connect(ORDER_DB_FILE, timeout=10)
     conn.row_factory = sqlite3.Row
 
     try:
         with conn:
             yield conn
-
     finally:
         conn.close()
 
@@ -561,10 +519,7 @@ def order_db():
 # =========================================================
 
 def init_order_db():
-    directory = os.path.dirname(
-        os.path.abspath(ORDER_DB_FILE)
-    )
-
+    directory = os.path.dirname(os.path.abspath(ORDER_DB_FILE))
     os.makedirs(directory, exist_ok=True)
 
     with order_db() as conn:
@@ -597,12 +552,8 @@ def init_order_db():
         """)
 
         conn.execute("""
-            CREATE INDEX IF NOT EXISTS
-            idx_buy_reservation_status
-            ON buy_reservations (
-                status,
-                candle_end
-            )
+            CREATE INDEX IF NOT EXISTS idx_buy_reservation_status
+            ON buy_reservations (status, candle_end)
         """)
 
         # 시장가 매수 기록
@@ -628,30 +579,22 @@ def init_order_db():
         conn.execute("""
             CREATE TABLE IF NOT EXISTS auto_buy_settings (
                 id INTEGER PRIMARY KEY CHECK(id = 1),
-                enabled INTEGER NOT NULL
-                    CHECK(enabled IN (0, 1))
+                enabled INTEGER NOT NULL CHECK(enabled IN (0, 1))
             )
         """)
 
         conn.execute("""
-            INSERT OR IGNORE INTO auto_buy_settings (
-                id,
-                enabled
-            )
+            INSERT OR IGNORE INTO auto_buy_settings (id, enabled)
             VALUES (1, ?)
         """, (AUTO_BUY_DEFAULT,))
 
-        # 자동매수 시그널 중복 방지 기록
+        # 자동매수 시그널 중복 방지
         conn.execute("""
             CREATE TABLE IF NOT EXISTS auto_buy_signals (
                 market TEXT NOT NULL,
                 timeframe TEXT NOT NULL,
                 signal_start TEXT NOT NULL,
-                PRIMARY KEY (
-                    market,
-                    timeframe,
-                    signal_start
-                )
+                PRIMARY KEY (market, timeframe, signal_start)
             )
         """)
 
@@ -710,22 +653,19 @@ def init_order_db():
         if "stop_loss_ready" not in market_columns:
             conn.execute("""
                 ALTER TABLE market_buy_requests
-                ADD COLUMN stop_loss_ready
-                INTEGER NOT NULL DEFAULT 1
+                ADD COLUMN stop_loss_ready INTEGER NOT NULL DEFAULT 1
             """)
 
         if "stop_loss_mode" not in market_columns:
             conn.execute("""
                 ALTER TABLE market_buy_requests
-                ADD COLUMN stop_loss_mode
-                TEXT NOT NULL DEFAULT 'candle'
+                ADD COLUMN stop_loss_mode TEXT NOT NULL DEFAULT 'candle'
             """)
 
         # 기존 웹훅 응답 오류 기록 처리
         conn.execute("""
             UPDATE market_buy_requests
-            SET status = 'sent',
-                error_message = NULL
+            SET status = 'sent', error_message = NULL
             WHERE status IN ('unknown', 'failed')
               AND stop_loss_ready = 1
               AND (
@@ -736,8 +676,7 @@ def init_order_db():
 
         conn.execute("""
             UPDATE buy_reservations
-            SET status = 'sent',
-                error_message = NULL
+            SET status = 'sent', error_message = NULL
             WHERE status IN ('unknown', 'failed')
               AND (
                   final_change IS NOT NULL
@@ -761,7 +700,7 @@ def init_order_db():
             "서버 재시작: 매수 준비 중 종료, 매수 미전송"
         ))
 
-        # 전송 처리 중 재시작: 자동 재전송 금지
+        # 전송 처리 중 재시작 시 자동 재전송 방지
         conn.execute("""
             UPDATE buy_reservations
             SET status = 'interrupted',
@@ -780,16 +719,14 @@ def init_order_db():
 
         conn.execute("""
             UPDATE buy_reservations
-            SET status = 'interrupted',
-                error_message = NULL
+            SET status = 'interrupted', error_message = NULL
             WHERE status = 'unknown'
               AND error_message LIKE '서버 재시작:%'
         """)
 
         conn.execute("""
             UPDATE market_buy_requests
-            SET status = 'interrupted',
-                error_message = NULL
+            SET status = 'interrupted', error_message = NULL
             WHERE status = 'unknown'
               AND error_message LIKE '서버 재시작:%'
         """)
@@ -803,25 +740,17 @@ def init_order_db():
             WHERE source = 'auto'
               AND status = 'pending'
               AND EXISTS (
-                  SELECT 1
-                  FROM auto_buy_settings
+                  SELECT 1 FROM auto_buy_settings
                   WHERE id = 1 AND enabled = 0
               )
         """, (kst(),))
 
         conn.execute("""
-            CREATE INDEX IF NOT EXISTS
-            idx_auto_reservation_source
-            ON buy_reservations (
-                source,
-                status
-            )
+            CREATE INDEX IF NOT EXISTS idx_auto_reservation_source
+            ON buy_reservations (source, status)
         """)
 
-    log.info(
-        "매수 기록 DB 초기화 완료: %s",
-        ORDER_DB_FILE
-    )
+    log.info("매수 기록 DB 초기화 완료: %s", ORDER_DB_FILE)
 
 
 # =========================================================
@@ -835,9 +764,7 @@ def candle_time_key(value):
     if value.tzinfo is None:
         raise ValueError("시간대 정보가 필요합니다.")
 
-    return value.astimezone(KST).isoformat(
-        timespec="seconds"
-    )
+    return value.astimezone(KST).isoformat(timespec="seconds")
 
 
 def validate_candle_time(timeframe, candle_start):
@@ -877,10 +804,7 @@ def validate_candle_time(timeframe, candle_start):
 
 
 def validate_stop_loss(stop_loss):
-    if (
-        type(stop_loss) is not int
-        or stop_loss not in STOP_LOSS_OPTIONS
-    ):
+    if type(stop_loss) is not int or stop_loss not in STOP_LOSS_OPTIONS:
         raise HTTPException(
             status_code=400,
             detail="손절률 1~10% 중 하나를 선택하세요."
@@ -893,11 +817,7 @@ def validate_stop_loss(stop_loss):
 # 현재 대시보드 캔들 찾기
 # =========================================================
 
-def find_dashboard_candle(
-    market,
-    timeframe,
-    candle_start
-):
+def find_dashboard_candle(market, timeframe, candle_start):
     start_key = candle_time_key(candle_start)
 
     for row in latest_upbit_data:
@@ -911,9 +831,7 @@ def find_dashboard_candle(
         if not analysis:
             continue
 
-        for candle in analysis.get(
-            "last_three_patterns", []
-        ):
+        for candle in analysis.get("last_three_patterns", []):
             if candle_time_key(candle["start"]) == start_key:
                 return candle
 
@@ -929,7 +847,6 @@ def validate_buy_market(market, timeframe):
 
     for row in latest_upbit_data:
         if row.get("market") == market:
-
             analysis = row.get(
                 "timeframe_analyses", {}
             ).get(timeframe, {})
@@ -945,27 +862,18 @@ def validate_buy_market(market, timeframe):
 
 # =========================================================
 # 매수용 정확한 캔들 조회
-# 기존 종가 변동률 예약 호환
 # =========================================================
 
 def get_order_candle(market, timeframe, candle_start):
     start = candle_start.astimezone(KST)
-
-    end = start + timedelta(
-        minutes=TIMEFRAME_MINUTES[timeframe]
-    )
+    end = start + timedelta(minutes=TIMEFRAME_MINUTES[timeframe])
 
     if timeframe == "1d":
-        endpoint = (
-            "https://api.upbit.com/v1/candles/days"
-        )
+        endpoint = "https://api.upbit.com/v1/candles/days"
 
     else:
         unit = TIMEFRAME_MINUTES[timeframe]
-
-        endpoint = (
-            f"https://api.upbit.com/v1/candles/minutes/{unit}"
-        )
+        endpoint = f"https://api.upbit.com/v1/candles/minutes/{unit}"
 
     for attempt in range(2):
         now = datetime.now(KST)
@@ -989,7 +897,6 @@ def get_order_candle(market, timeframe, candle_start):
         )
 
         response.raise_for_status()
-
         data = response.json()
 
         if not isinstance(data, list) or not data:
@@ -1021,10 +928,7 @@ def get_order_candle(market, timeframe, candle_start):
         ):
             raise ValueError("캔들 가격 오류")
 
-        change = (
-            (close_price - open_price)
-            / open_price * 100
-        )
+        change = (close_price - open_price) / open_price * 100
 
         return {
             "start": start,
@@ -1113,8 +1017,7 @@ def send_buy_webhook(market, stop_loss):
         stop_loss
     )
 
-    # 기존 방식 유지:
-    # 실제 거래소 체결 확인이 아닌 전송 시도 완료
+    # 실제 체결 확인이 아닌 웹훅 전송 시도 완료 기준
     return "sent", None
 
 
@@ -1171,7 +1074,6 @@ def set_auto_buy_enabled(enabled):
         """, (int(enabled),))
 
         if not enabled:
-
             cursor = conn.execute("""
                 UPDATE buy_reservations
                 SET status = 'cancelled',
@@ -1206,18 +1108,12 @@ def set_auto_buy_enabled(enabled):
 # =========================================================
 
 def get_auto_signal_start(analysis, current_start):
-    candles = analysis.get(
-        "last_three_patterns"
-    ) or []
+    candles = analysis.get("last_three_patterns") or []
 
-    # EMA 크로스 조건을 사용하지 않을 경우
-    # 현재 캔들 기준으로 자동매수 중복 방지
     if USE_SIGNAL_EMA_BEARISH_BULLISH != "Y":
         return candle_time_key(current_start)
 
-    # 최근 골든크로스 발생 캔들을 시그널 ID로 사용
     for candle in reversed(candles):
-
         if any(
             candle.get(
                 f"ema_golden_cross_{fast}_{slow}"
@@ -1265,19 +1161,13 @@ def auto_reserve_signals(rows):
 
             market = row["market"]
 
-            for timeframe in row.get(
-                "signal_timeframes", []
-            ):
+            for timeframe in row.get("signal_timeframes", []):
 
                 if timeframe not in get_active_timeframes():
                     continue
 
                 now = datetime.now(KST)
-
-                start = get_candle_start(
-                    now,
-                    timeframe
-                )
+                start = get_candle_start(now, timeframe)
 
                 end = start + timedelta(
                     minutes=TIMEFRAME_MINUTES[timeframe]
@@ -1287,9 +1177,7 @@ def auto_reserve_signals(rows):
                     "timeframe_analyses", {}
                 ).get(timeframe, {})
 
-                candles = analysis.get(
-                    "last_three_patterns"
-                ) or []
+                candles = analysis.get("last_three_patterns") or []
 
                 current_candle = next(
                     (
@@ -1300,13 +1188,10 @@ def auto_reserve_signals(rows):
                     None
                 )
 
-                # 현재 캔들 데이터가 없는 경우 예약하지 않음
                 if current_candle is None:
                     continue
 
-                open_price = number(
-                    current_candle.get("open")
-                )
+                open_price = number(current_candle.get("open"))
 
                 if (
                     open_price is None
@@ -1339,14 +1224,13 @@ def auto_reserve_signals(rows):
                 if exists:
                     continue
 
-                # 이미 마감된 캔들은 등록하지 않음
                 if datetime.now(KST) >= end:
                     continue
 
                 start_key = candle_time_key(start)
                 end_key = candle_time_key(end)
 
-                # 기존 수동 예약 또는 자동 예약과 충돌 방지
+                # 기존 수동 / 자동 예약 충돌 방지
                 cursor = conn.execute("""
                     INSERT INTO buy_reservations (
                         market,
@@ -1364,16 +1248,10 @@ def auto_reserve_signals(rows):
                     )
                     VALUES (
                         ?, ?, ?, ?, ?, ?, ?,
-                        'pending',
-                        NULL,
-                        NULL,
-                        ?,
-                        'auto'
+                        'pending', NULL, NULL, ?, 'auto'
                     )
                     ON CONFLICT (
-                        market,
-                        timeframe,
-                        candle_start
+                        market, timeframe, candle_start
                     )
                     DO NOTHING
                 """, (
@@ -1390,7 +1268,6 @@ def auto_reserve_signals(rows):
                 if cursor.rowcount != 1:
                     continue
 
-                # 예약 등록 성공한 시그널만 기록
                 conn.execute("""
                     INSERT INTO auto_buy_signals (
                         market,
@@ -1405,8 +1282,7 @@ def auto_reserve_signals(rows):
                 ))
 
                 log.info(
-                    "자동 예약매수 등록 | %s | %s | "
-                    "마감=%s | 손절률=%s%%",
+                    "자동 예약매수 등록 | %s | %s | 마감=%s | 손절률=%s%%",
                     market,
                     timeframe,
                     end_key,
@@ -1425,11 +1301,7 @@ def register_buy_reservation(
     stop_loss
 ):
     stop_loss = validate_stop_loss(stop_loss)
-
-    start = validate_candle_time(
-        timeframe,
-        candle_start
-    )
+    start = validate_candle_time(timeframe, candle_start)
 
     end = start + timedelta(
         minutes=TIMEFRAME_MINUTES[timeframe]
@@ -1452,7 +1324,7 @@ def register_buy_reservation(
     if candle is None:
         raise HTTPException(
             status_code=404,
-            detail="현재 진행 캔들을 찾을 수 없습니다."
+            detail="현재 진행 캔들을 찾을 수 없습니다. 화면을 새로고침하세요."
         )
 
     open_price = number(candle.get("open"))
@@ -1495,16 +1367,10 @@ def register_buy_reservation(
             )
             VALUES (
                 ?, ?, ?, ?, ?, ?, ?,
-                'pending',
-                NULL,
-                NULL,
-                ?,
-                'manual'
+                'pending', NULL, NULL, ?, 'manual'
             )
             ON CONFLICT (
-                market,
-                timeframe,
-                candle_start
+                market, timeframe, candle_start
             )
             DO UPDATE SET
                 candle_end = excluded.candle_end,
@@ -1560,16 +1426,8 @@ def register_buy_reservation(
 # 예약매수 취소
 # =========================================================
 
-def cancel_buy_reservation(
-    market,
-    timeframe,
-    candle_start
-):
-    start = validate_candle_time(
-        timeframe,
-        candle_start
-    )
-
+def cancel_buy_reservation(market, timeframe, candle_start):
+    start = validate_candle_time(timeframe, candle_start)
     start_key = candle_time_key(start)
 
     with order_db() as conn:
@@ -1619,10 +1477,7 @@ def delete_market_buy_record(
     candle_start,
     request_id
 ):
-    start = validate_candle_time(
-        timeframe,
-        candle_start
-    )
+    start = validate_candle_time(timeframe, candle_start)
 
     if not request_id or len(request_id) > 128:
         raise HTTPException(
@@ -1636,8 +1491,7 @@ def delete_market_buy_record(
 
         cursor = conn.execute("""
             UPDATE market_buy_requests
-            SET hidden = 1,
-                hidden_at = ?
+            SET hidden = 1, hidden_at = ?
             WHERE request_id = ?
               AND market = ?
               AND timeframe = ?
@@ -1680,19 +1534,14 @@ def delete_reservation_record(
     timeframe,
     candle_start
 ):
-    start = validate_candle_time(
-        timeframe,
-        candle_start
-    )
-
+    start = validate_candle_time(timeframe, candle_start)
     start_key = candle_time_key(start)
 
     with order_db() as conn:
 
         cursor = conn.execute("""
             UPDATE buy_reservations
-            SET hidden = 1,
-                hidden_at = ?
+            SET hidden = 1, hidden_at = ?
             WHERE market = ?
               AND timeframe = ?
               AND candle_start = ?
@@ -1731,8 +1580,7 @@ def delete_reservation_record(
 def get_reservation_states():
     with order_db() as conn:
         rows = conn.execute("""
-            SELECT *
-            FROM buy_reservations
+            SELECT * FROM buy_reservations
         """).fetchall()
 
     return {
@@ -1753,7 +1601,6 @@ def get_pending_reservations():
     )
 
     with order_db() as conn:
-
         rows = conn.execute("""
             SELECT *
             FROM buy_reservations
@@ -1766,12 +1613,11 @@ def get_pending_reservations():
 
 
 # =========================================================
-# 시장가 매수 전체 기록 조회
+# 시장가 매수 기록 조회
 # =========================================================
 
 def get_market_buy_records():
     with order_db() as conn:
-
         rows = conn.execute("""
             SELECT *
             FROM market_buy_requests
@@ -1789,10 +1635,10 @@ def get_market_buy_records():
 def execute_buy_reservation(reservation):
     market = reservation["market"]
     timeframe = reservation["timeframe"]
-
     start_key = reservation["candle_start"]
 
     start = datetime.fromisoformat(start_key)
+
     end = datetime.fromisoformat(
         reservation["candle_end"]
     )
@@ -1805,10 +1651,9 @@ def execute_buy_reservation(reservation):
         return
 
     selected_stop_loss = reservation.get("stop_loss")
-
     final_change = None
 
-    # 기존 종가 변동률 방식 예약 유지
+    # 기존 종가 변동률 방식 유지
     if selected_stop_loss is None:
 
         try:
@@ -1833,8 +1678,7 @@ def execute_buy_reservation(reservation):
 
                 conn.execute("""
                     UPDATE buy_reservations
-                    SET updated_at = ?,
-                        error_message = ?
+                    SET updated_at = ?, error_message = ?
                     WHERE market = ?
                       AND timeframe = ?
                       AND candle_start = ?
@@ -1858,7 +1702,7 @@ def execute_buy_reservation(reservation):
     else:
         stop_loss = number(selected_stop_loss)
 
-    # 예약취소 / 자동매수 OFF / 실행 동시 처리 방지
+    # 예약취소 / 자동매수 OFF / 동시 실행 방지
     with order_db() as conn:
 
         conn.execute("BEGIN IMMEDIATE")
@@ -1871,7 +1715,7 @@ def execute_buy_reservation(reservation):
                 WHERE id = 1
             """).fetchone()
 
-            # 자동매수 OFF 상태
+            # 자동매수 OFF 확인
             if not setting or not setting["enabled"]:
 
                 conn.execute("""
@@ -1967,12 +1811,10 @@ def execute_buy_reservation(reservation):
         stop_loss is None
         or stop_loss not in STOP_LOSS_OPTIONS
     ):
-
         status = "failed"
         error_message = "저장된 손절률 오류: 매수 미전송"
 
     else:
-
         status, error_message = send_buy_webhook(
             market,
             stop_loss
@@ -2019,8 +1861,8 @@ def reservation_worker():
     log.info("예약매수 감시 시작")
 
     while True:
-
         try:
+
             if (
                 USE_BUY_WEBHOOK == "Y"
                 and USE_UPBIT == "Y"
@@ -2031,9 +1873,7 @@ def reservation_worker():
 
                 for reservation in reservations:
                     try:
-                        execute_buy_reservation(
-                            reservation
-                        )
+                        execute_buy_reservation(reservation)
 
                     except Exception as e:
                         log.exception(
@@ -2087,11 +1927,7 @@ def create_market_buy_request(
             )
             VALUES (
                 ?, ?, ?, ?, ?,
-                'preparing',
-                ?, ?,
-                NULL,
-                1,
-                'manual'
+                'preparing', ?, ?, NULL, 1, 'manual'
             )
         """, (
             request_id,
@@ -2110,8 +1946,7 @@ def create_market_buy_request(
             )
 
     log.info(
-        "시장가 매수 요청 기록 | %s | %s | "
-        "캔들=%s | 요청시간=%s | 손절률=%s%%",
+        "시장가 매수 요청 기록 | %s | %s | 캔들=%s | 요청시간=%s | 손절률=%s%%",
         market,
         timeframe,
         candle_time_key(candle_start),
@@ -2124,10 +1959,7 @@ def create_market_buy_request(
 # 시장가 매수 준비 실패 기록
 # =========================================================
 
-def fail_market_buy_request(
-    request_id,
-    error_message
-):
+def fail_market_buy_request(request_id, error_message):
     with order_db() as conn:
 
         conn.execute("""
@@ -2156,13 +1988,8 @@ def execute_market_buy(
     stop_loss
 ):
     stop_loss = validate_stop_loss(stop_loss)
+    validate_candle_time(timeframe, candle_start)
 
-    validate_candle_time(
-        timeframe,
-        candle_start
-    )
-
-    # 시장가 매수는 요청 시점의 현재 캔들 기록
     start = get_candle_start(
         datetime.now(KST),
         timeframe
@@ -2177,10 +2004,7 @@ def execute_market_buy(
     )
 
     try:
-        validate_buy_market(
-            market,
-            timeframe
-        )
+        validate_buy_market(market, timeframe)
 
     except HTTPException as e:
 
@@ -2267,7 +2091,7 @@ def execute_market_buy(
 
 
 # =========================================================
-# 매수 버튼 요청 모델
+# 매수 요청 모델
 # =========================================================
 
 class BuyActionRequest(BaseModel):
@@ -2306,7 +2130,6 @@ def buy_action(
         )
 
     if data.action == "cancel":
-
         return cancel_buy_reservation(
             data.market,
             data.timeframe,
@@ -2314,7 +2137,6 @@ def buy_action(
         )
 
     if data.action == "delete_market":
-
         return delete_market_buy_record(
             data.market,
             data.timeframe,
@@ -2323,7 +2145,6 @@ def buy_action(
         )
 
     if data.action == "delete_reservation":
-
         return delete_reservation_record(
             data.market,
             data.timeframe,
@@ -2337,7 +2158,6 @@ def buy_action(
         )
 
     if data.action == "market":
-
         return execute_market_buy(
             data.market,
             data.timeframe,
@@ -2347,7 +2167,6 @@ def buy_action(
         )
 
     if data.action == "reserve":
-
         return register_buy_reservation(
             data.market,
             data.timeframe,
@@ -2392,9 +2211,7 @@ def auto_buy_toggle(
             detail="매수 기능이 비활성화되어 있습니다."
         )
 
-    return set_auto_buy_enabled(
-        bool(data.enabled)
-    )
+    return set_auto_buy_enabled(bool(data.enabled))
 
 
 # =========================================================
@@ -2454,29 +2271,20 @@ def get_upbit_markets():
 
         data = api_json(
             "https://api.upbit.com/v1/ticker",
-            {
-                "markets": ",".join(
-                    markets[i:i + 100]
-                )
-            }
+            {"markets": ",".join(markets[i:i + 100])}
         )
 
         if not isinstance(data, list):
             continue
 
         for x in data:
-
             try:
                 market = x["market"]
 
                 result.append({
                     "market": market,
-                    "current_price": float(
-                        x["trade_price"]
-                    ),
-                    "volume_24h": float(
-                        x["acc_trade_price_24h"]
-                    ),
+                    "current_price": float(x["trade_price"]),
+                    "volume_24h": float(x["acc_trade_price_24h"]),
                     "market_status": get_upbit_market_status(
                         market_map.get(market, {})
                     )
@@ -2493,7 +2301,7 @@ def get_upbit_markets():
 
 
 # =========================================================
-# 업비트 분봉 / 일봉 공통 조회
+# 업비트 분봉 / 일봉 조회
 # =========================================================
 
 def get_upbit_candles(
@@ -2502,18 +2310,11 @@ def get_upbit_candles(
     count=CANDLE_HISTORY_COUNT
 ):
     if timeframe == "1d":
-
-        endpoint = (
-            "https://api.upbit.com/v1/candles/days"
-        )
+        endpoint = "https://api.upbit.com/v1/candles/days"
 
     elif timeframe in TIMEFRAME_MINUTES:
-
         unit = TIMEFRAME_MINUTES[timeframe]
-
-        endpoint = (
-            f"https://api.upbit.com/v1/candles/minutes/{unit}"
-        )
+        endpoint = f"https://api.upbit.com/v1/candles/minutes/{unit}"
 
     else:
         return pd.DataFrame()
@@ -2535,16 +2336,12 @@ def get_upbit_candles(
         if to is not None:
             params["to"] = to
 
-        data = api_json(
-            endpoint,
-            params
-        )
+        data = api_json(endpoint, params)
 
         if not isinstance(data, list) or not data:
             break
 
         for x in data:
-
             try:
                 rows.append({
                     "datetime": datetime.strptime(
@@ -2561,7 +2358,6 @@ def get_upbit_candles(
                     "high": float(x["high_price"]),
                     "low": float(x["low_price"]),
                     "close": float(x["trade_price"]),
-
                     "trade_value": number(
                         x.get("candle_acc_trade_price")
                     )
@@ -2583,10 +2379,7 @@ def get_upbit_candles(
 
         to = next_to
 
-    return sort_dataframe(
-        pd.DataFrame(rows),
-        count
-    )
+    return sort_dataframe(pd.DataFrame(rows), count)
 
 
 def get_upbit_minute_candles(
@@ -2622,10 +2415,7 @@ def get_daily_dataframe(market):
     return get_cached_dataframe(
         market,
         "1d",
-        lambda: get_upbit_candles(
-            market,
-            "1d"
-        )
+        lambda: get_upbit_candles(market, "1d")
     )
 
 
@@ -2641,9 +2431,7 @@ def calculate_volume_periods(df, strict=False):
 
     df = sort_dataframe(df)
 
-    df["datetime"] = pd.to_datetime(
-        df["datetime"]
-    )
+    df["datetime"] = pd.to_datetime(df["datetime"])
 
     df["trade_value"] = pd.to_numeric(
         df["trade_value"],
@@ -2667,13 +2455,8 @@ def calculate_volume_periods(df, strict=False):
         if not strict and key == "volume_24h":
             continue
 
-        start = current_hour - timedelta(
-            hours=start_hours
-        )
-
-        end = current_hour - timedelta(
-            hours=end_hours
-        )
+        start = current_hour - timedelta(hours=start_hours)
+        end = current_hour - timedelta(hours=end_hours)
 
         selected = df[
             (df["datetime"] >= start)
@@ -2688,17 +2471,11 @@ def calculate_volume_periods(df, strict=False):
                 len(selected) != 24
                 or selected["trade_value"].isna().any()
             ):
-                log.warning(
-                    "거래대금 데이터 부족: %s",
-                    key
-                )
-
+                log.warning("거래대금 데이터 부족: %s", key)
                 continue
 
         result[key] = float(
-            selected["trade_value"]
-            .fillna(0)
-            .sum()
+            selected["trade_value"].fillna(0).sum()
         )
 
     return result
@@ -2722,11 +2499,7 @@ def calculate_volume_from_1h_candles(market):
 # 현재 진행 캔들 가격 반영
 # =========================================================
 
-def update_current_candle(
-    df,
-    current_start,
-    price
-):
+def update_current_candle(df, current_start, price):
     if df is None or df.empty or price is None:
         return df
 
@@ -2765,14 +2538,12 @@ def calculate_rsi(close_series, period=14):
     )
 
     if len(close) <= period:
-
         return pd.Series(
             float("nan"),
             index=close.index
         )
 
     delta = close.diff()
-
     gain = delta.clip(lower=0)
     loss = -delta.clip(upper=0)
 
@@ -2788,9 +2559,7 @@ def calculate_rsi(close_series, period=14):
         adjust=False
     ).mean()
 
-    rsi = 100 - 100 / (
-        1 + avg_gain / avg_loss
-    )
+    rsi = 100 - 100 / (1 + avg_gain / avg_loss)
 
     rsi = rsi.mask(
         (avg_loss == 0) & (avg_gain > 0),
@@ -2847,13 +2616,8 @@ def apply_rsi_breakout_signals(periods, rsi):
 
     for i, candle in enumerate(periods):
 
-        bullish = bool(
-            bullish_breakout.iloc[i]
-        )
-
-        bearish = bool(
-            bearish_breakout.iloc[i]
-        )
+        bullish = bool(bullish_breakout.iloc[i])
+        bearish = bool(bearish_breakout.iloc[i])
 
         candle.update({
             "rsi_bullish_breakout": bullish,
@@ -2917,10 +2681,7 @@ def check_ema_alignment_values(values):
 # EMA 배열 카운팅
 # =========================================================
 
-def apply_ema_alignment_counters(
-    periods,
-    ema_map
-):
+def apply_ema_alignment_counters(periods, ema_map):
     enabled = [
         ema_map[period]
         for _, period, use in get_ema_settings()
@@ -2949,11 +2710,9 @@ def apply_ema_alignment_counters(
         candle.update({
             "ema_alignment_direction": direction,
             "ema_alignment_count": count,
-
             "ema_bullish_alignment_count": (
                 count if direction == "bullish" else 0
             ),
-
             "ema_bearish_alignment_count": (
                 count if direction == "bearish" else 0
             )
@@ -3002,15 +2761,9 @@ def apply_ema_cross_signals(periods, ema_map):
             candle.update({
                 f"ema_golden_cross_{suffix}": g,
                 f"ema_death_cross_{suffix}": d,
-
-                f"ema_golden_cross_progress_{suffix}":
-                    above and not g,
-
-                f"ema_death_cross_progress_{suffix}":
-                    below and not d,
-
-                f"ema_bullish_alignment_{suffix}":
-                    above
+                f"ema_golden_cross_progress_{suffix}": above and not g,
+                f"ema_death_cross_progress_{suffix}": below and not d,
+                f"ema_bullish_alignment_{suffix}": above
             })
 
     return periods
@@ -3020,9 +2773,7 @@ def apply_ema_cross_signals(periods, ema_map):
 # 개별 캔들 모양
 # =========================================================
 
-BULLISH_HIGHLIGHT_PATTERNS = [
-    "장대양봉"
-]
+BULLISH_HIGHLIGHT_PATTERNS = ["장대양봉"]
 
 BEARISH_HIGHLIGHT_PATTERNS = [
     "장대음봉",
@@ -3037,12 +2788,7 @@ def get_candle_patterns(previous, current):
     try:
         o, h, l, c = [
             float(current[key])
-            for key in (
-                "open",
-                "high",
-                "low",
-                "close"
-            )
+            for key in ("open", "high", "low", "close")
         ]
 
     except Exception:
@@ -3086,7 +2832,6 @@ def get_candle_patterns(previous, current):
             patterns.append("역망치형")
 
     if ratio >= 0.70:
-
         if c > o:
             patterns.append("장대양봉")
 
@@ -3116,7 +2861,6 @@ def build_timeframe_periods(
     )
 
     minutes = TIMEFRAME_MINUTES[timeframe]
-
     periods = []
 
     for row in df.to_dict("records"):
@@ -3131,37 +2875,21 @@ def build_timeframe_periods(
         active = start == current_start
 
         if active and current_price is not None:
-
             c = float(current_price)
             h = max(h, c)
             l = min(l, c)
 
         periods.append({
             "start": start,
-
-            "end": start + timedelta(
-                minutes=minutes
-            ),
-
+            "end": start + timedelta(minutes=minutes),
             "active": active,
-
-            "label": start.strftime(
-                "%m/%d %H:%M"
-            ),
-
+            "label": start.strftime("%m/%d %H:%M"),
             "open": o,
             "high": h,
             "low": l,
             "close": c,
-
-            "change": (
-                (c - o) / o * 100
-                if o else None
-            ),
-
-            "trade_value": number(
-                row.get("trade_value")
-            )
+            "change": (c - o) / o * 100 if o else None,
+            "trade_value": number(row.get("trade_value"))
         })
 
     return periods
@@ -3215,11 +2943,7 @@ def empty_analysis(timeframe):
 # 업비트 / OKX 공통 캔들 분석
 # =========================================================
 
-def analyze_candles(
-    df,
-    timeframe,
-    price=None
-):
+def analyze_candles(df, timeframe, price=None):
     result = empty_analysis(timeframe)
 
     if df is None or df.empty:
@@ -3229,10 +2953,7 @@ def analyze_candles(
 
     df = update_current_candle(
         df,
-        get_candle_start(
-            datetime.now(KST),
-            timeframe
-        ),
+        get_candle_start(datetime.now(KST), timeframe),
         price
     )
 
@@ -3260,36 +2981,20 @@ def analyze_candles(
         for period in ema_periods
     }
 
-    rsi = calculate_rsi(
-        close,
-        RSI_PERIOD
-    )
+    rsi = calculate_rsi(close, RSI_PERIOD)
 
     for i, candle in enumerate(periods):
 
-        candle["rsi"] = number(
-            rsi.iloc[i]
-        )
+        candle["rsi"] = number(rsi.iloc[i])
 
         candle["patterns"] = get_candle_patterns(
             periods[i - 1] if i else None,
             candle
         )
 
-    apply_rsi_breakout_signals(
-        periods,
-        rsi
-    )
-
-    apply_ema_alignment_counters(
-        periods,
-        ema_map
-    )
-
-    apply_ema_cross_signals(
-        periods,
-        ema_map
-    )
+    apply_rsi_breakout_signals(periods, rsi)
+    apply_ema_alignment_counters(periods, ema_map)
+    apply_ema_cross_signals(periods, ema_map)
 
     latest = periods[-1]
 
@@ -3304,10 +3009,7 @@ def analyze_candles(
     enabled_values = []
 
     for key, period, use in get_ema_settings():
-
-        result[key] = number(
-            ema_map[period].iloc[-1]
-        )
+        result[key] = number(ema_map[period].iloc[-1])
 
         if use == "Y":
             enabled_values.append(result[key])
@@ -3325,7 +3027,6 @@ def analyze_candles(
         count = 0
 
         for candle in reversed(periods):
-
             if not condition(candle):
                 break
 
@@ -3334,15 +3035,9 @@ def analyze_candles(
         return count
 
     result.update({
-
         "periods": recent,
-
         "last_three_patterns": recent,
-
-        "rsi_values": [
-            x["rsi"]
-            for x in recent
-        ],
+        "rsi_values": [x["rsi"] for x in recent],
 
         "rsi_range_pass": any(
             candle.get("rsi_breakout") is True
@@ -3361,12 +3056,10 @@ def analyze_candles(
         ),
 
         "current_signal": current_bullish,
-
         "previous_signal": previous_bullish,
 
         "pattern_signal": (
-            current_bullish
-            or previous_bullish
+            current_bullish or previous_bullish
         ),
 
         "consecutive_bullish": consecutive_count(
@@ -3405,38 +3098,24 @@ def get_timeframe_dataframe(
     df = get_cached_dataframe(
         market,
         timeframe,
-        lambda: get_upbit_candles(
-            market,
-            timeframe
-        )
+        lambda: get_upbit_candles(market, timeframe)
     )
 
     return update_current_candle(
         df,
-        get_candle_start(
-            datetime.now(KST),
-            timeframe
-        ),
+        get_candle_start(datetime.now(KST), timeframe),
         price
     )
 
 
-def analyze_signal_candles(
-    market,
-    price,
-    timeframe
-):
+def analyze_signal_candles(market, price, timeframe):
     df = get_timeframe_dataframe(
         market,
         timeframe,
         price
     )
 
-    return analyze_candles(
-        df,
-        timeframe,
-        price
-    )
+    return analyze_candles(df, timeframe, price)
 
 
 # =========================================================
@@ -3466,18 +3145,11 @@ def analyze_daily_change(market, price):
 
     try:
         result.update(
-            calculate_volume_from_1h_candles(
-                market
-            )
+            calculate_volume_from_1h_candles(market)
         )
 
     except Exception as e:
-
-        log.warning(
-            "%s 거래대금 오류: %s",
-            market,
-            e
-        )
+        log.warning("%s 거래대금 오류: %s", market, e)
 
     return result
 
@@ -3493,13 +3165,11 @@ def get_signal_conditions():
     )
 
     return [
-
         (
             "daily_change",
             f"당일 변동률 > {DAILY_CHANGE_MIN:.2f}%",
             USE_SIGNAL_DAILY_CHANGE
         ),
-
         (
             "rsi_range",
             f"최근 {DISPLAY_CANDLE_COUNT}개 봉 중 "
@@ -3507,13 +3177,11 @@ def get_signal_conditions():
             f"RSI {RSI_RANGE_MIN} 하락 돌파 1회 이상",
             USE_SIGNAL_RSI_RANGE
         ),
-
         (
             "ema_alignment",
             get_ema_condition_text(),
             USE_SIGNAL_EMA_ALIGNMENT
         ),
-
         (
             "ema_alignment_count",
             f"EMA 배열 카운팅 "
@@ -3521,7 +3189,6 @@ def get_signal_conditions():
             f"{ALIGNMENT_SIGNAL_MAX_CANDLES}",
             USE_SIGNAL_EMA_ALIGNMENT
         ),
-
         (
             "ema_bullish_candle",
             f"최근 {DISPLAY_CANDLE_COUNT}개 봉 중 "
@@ -3529,7 +3196,6 @@ def get_signal_conditions():
             f"({combinations})",
             USE_SIGNAL_EMA_BEARISH_BULLISH
         ),
-
         (
             "volume_compare",
             "24H 거래대금 > -1일 거래대금",
@@ -3551,49 +3217,28 @@ def get_signal_condition_keys():
 # 골든크로스만 SIGNAL 조건 사용
 # =========================================================
 
-def get_signal_condition_checks(
-    row,
-    analysis=None
-):
+def get_signal_condition_checks(row, analysis=None):
     if analysis is None:
         analysis = row
 
-    daily = number(
-        row.get("daily_change")
-    )
+    daily = number(row.get("daily_change"))
+    volume = number(row.get("volume_24h"))
+    previous_volume = number(row.get("volume_prev_day"))
 
-    volume = number(
-        row.get("volume_24h")
-    )
-
-    previous_volume = number(
-        row.get("volume_prev_day")
-    )
-
-    candles = analysis.get(
-        "last_three_patterns"
-    ) or []
+    candles = analysis.get("last_three_patterns") or []
 
     rsi_breakout = (
-
         any(
             candle.get("rsi_bullish_breakout") is True
             or candle.get("rsi_bearish_breakout") is True
-
-            for candle in candles[
-                -DISPLAY_CANDLE_COUNT:
-            ]
+            for candle in candles[-DISPLAY_CANDLE_COUNT:]
         )
-
         if candles else None
     )
 
     enabled_emas = [
-
         analysis.get(key)
-
         for key, _, use in get_ema_settings()
-
         if use == "Y"
     ]
 
@@ -3614,50 +3259,36 @@ def get_signal_condition_checks(
             enabled_emas
         )
 
-    direction = analysis.get(
-        "ema_alignment_direction"
-    )
+    direction = analysis.get("ema_alignment_direction")
 
     count = analysis.get(
-        "ema_alignment_count",
-        0
+        "ema_alignment_count", 0
     ) or 0
 
     direction_enabled = (
-
         direction == "bullish"
         and USE_EMA_BULLISH_ALIGNMENT == "Y"
-
     ) or (
-
         direction == "bearish"
         and USE_EMA_BEARISH_ALIGNMENT == "Y"
     )
 
     checks = {
-
         "daily_change": (
             daily > DAILY_CHANGE_MIN
             if daily is not None
             else None
         ),
-
         "volume_compare": (
             volume > previous_volume
-
             if volume is not None
             and previous_volume is not None
-
             else None
         ),
-
         "rsi_range": rsi_breakout,
-
         "ema_alignment": alignment,
-
         "ema_alignment_count": bool(
             direction_enabled
-
             and ALIGNMENT_SIGNAL_MIN_CANDLES
             <= count
             <= ALIGNMENT_SIGNAL_MAX_CANDLES
@@ -3670,31 +3301,20 @@ def get_signal_condition_checks(
 
         key = f"ema_cross_{fast}_{slow}"
 
-        # 골든크로스 발생만 SIGNAL 조건으로 사용
         checks[key] = (
-
             any(
                 candle.get(
                     f"ema_golden_cross_{fast}_{slow}"
                 ) is True
-
                 for candle in candles
             )
-
             if candles else None
         )
 
-        cross_results.append(
-            checks[key]
-        )
+        cross_results.append(checks[key])
 
     checks["ema_bullish_candle"] = (
-
-        any(
-            v is True
-            for v in cross_results
-        )
-
+        any(v is True for v in cross_results)
         if candles else None
     )
 
@@ -3714,9 +3334,7 @@ def evaluate_row_signal(row):
         ).get(timeframe)
 
         if not analysis:
-
             timeframe_checks[timeframe] = {}
-
             continue
 
         checks = get_signal_condition_checks(
@@ -3730,18 +3348,11 @@ def evaluate_row_signal(row):
             checks.get(key) is True
             for key in keys
         ):
-
-            passed_timeframes.append(
-                timeframe
-            )
+            passed_timeframes.append(timeframe)
 
     row["timeframe_checks"] = timeframe_checks
-
     row["signal_timeframes"] = passed_timeframes
-
-    row["signal_pass"] = bool(
-        passed_timeframes
-    )
+    row["signal_pass"] = bool(passed_timeframes)
 
     return row
 
@@ -3780,13 +3391,9 @@ def update_upbit():
     )
 
     active_timeframes = get_active_timeframes()
-
     rows = []
 
-    for rank, item in enumerate(
-        markets[:TOP_N],
-        1
-    ):
+    for rank, item in enumerate(markets[:TOP_N], 1):
 
         market = item["market"]
         price = item["current_price"]
@@ -3814,7 +3421,6 @@ def update_upbit():
         analyses = {}
 
         for timeframe in active_timeframes:
-
             try:
                 analyses[timeframe] = analyze_signal_candles(
                     market,
@@ -3831,68 +3437,41 @@ def update_upbit():
                     e
                 )
 
-                analyses[timeframe] = empty_analysis(
-                    timeframe
-                )
+                analyses[timeframe] = empty_analysis(timeframe)
 
         row = {
             **item,
 
             "rank": rank,
             "volume_rank": rank,
-
-            "name": market.replace(
-                "KRW-",
-                ""
-            ),
-
+            "name": market.replace("KRW-", ""),
             "daily_change": daily["change"],
-
             "periods_daily": daily["periods"],
-
-            "volume_today": daily.get(
-                "volume_today"
-            ),
-
-            "volume_prev_day": daily.get(
-                "volume_prev_day"
-            ),
-
+            "volume_today": daily.get("volume_today"),
+            "volume_prev_day": daily.get("volume_prev_day"),
             "timeframe_analyses": analyses,
-
             "signal_timeframes": [],
             "signal_pass": False
         }
 
-        rows.append(
-            evaluate_row_signal(row)
-        )
+        rows.append(evaluate_row_signal(row))
 
     latest_upbit_data = rows
     latest_upbit_daily_data = rows
 
     latest_upbit_update_time = kst()
-
-    latest_upbit_daily_update_time = (
-        latest_upbit_update_time
-    )
+    latest_upbit_daily_update_time = latest_upbit_update_time
 
     latest_signal_data = sorted(
-
         [
-            row
-            for row in rows
+            row for row in rows
             if row["signal_pass"]
         ],
-
         key=lambda x: x["volume_24h"],
         reverse=True
     )
 
-    for rank, row in enumerate(
-        latest_signal_data,
-        1
-    ):
+    for rank, row in enumerate(latest_signal_data, 1):
         row["signal_rank"] = rank
 
     log.info(
@@ -3902,17 +3481,11 @@ def update_upbit():
         len(latest_signal_data)
     )
 
-    # =====================================================
     # SIGNAL 자동 예약매수
-    # =====================================================
-
     try:
-        auto_reserve_signals(
-            latest_signal_data
-        )
+        auto_reserve_signals(latest_signal_data)
 
     except Exception as e:
-
         log.exception(
             "자동 예약매수 등록 오류: %s",
             e
@@ -3931,8 +3504,7 @@ def okx_candles(
 ):
     endpoint = (
         "history-candles"
-        if history
-        else "candles"
+        if history else "candles"
     )
 
     params = {
@@ -3958,10 +3530,8 @@ def okx_candles(
     rows = []
 
     for x in data.get("data", []):
-
         try:
             rows.append({
-
                 "datetime": pd.to_datetime(
                     int(x[0]),
                     unit="ms",
@@ -3983,9 +3553,7 @@ def okx_candles(
         except Exception:
             pass
 
-    return sort_dataframe(
-        pd.DataFrame(rows)
-    )
+    return sort_dataframe(pd.DataFrame(rows))
 
 
 # =========================================================
@@ -4007,10 +3575,7 @@ def okx_price():
 
     try:
         if data.get("code") == "0":
-
-            return float(
-                data["data"][0]["last"]
-            )
+            return float(data["data"][0]["last"])
 
     except Exception:
         pass
@@ -4022,10 +3587,7 @@ def okx_price():
 # OKX 캔들 KST 시간봉 변환
 # =========================================================
 
-def resample_okx_to_kst_timeframe(
-    df,
-    timeframe
-):
+def resample_okx_to_kst_timeframe(df, timeframe):
     if df is None or df.empty:
         return pd.DataFrame()
 
@@ -4044,16 +3606,12 @@ def resample_okx_to_kst_timeframe(
     df = df.set_index("datetime")
 
     result = df.resample(
-
         f"{minutes}min",
-
         origin=pd.Timestamp(
             "1970-01-01 09:00:00",
             tz=KST
         )
-
     ).agg({
-
         "open": "first",
         "high": "max",
         "low": "min",
@@ -4062,12 +3620,7 @@ def resample_okx_to_kst_timeframe(
     })
 
     return result.dropna(
-        subset=[
-            "open",
-            "high",
-            "low",
-            "close"
-        ]
+        subset=["open", "high", "low", "close"]
     ).reset_index()
 
 
@@ -4118,17 +3671,13 @@ def get_okx_btc_timeframe(timeframe):
             break
 
         chunks.append(older)
-
         oldest = new_oldest
 
         if len(older) < 300:
             break
 
     raw = sort_dataframe(
-        pd.concat(
-            chunks,
-            ignore_index=True
-        )
+        pd.concat(chunks, ignore_index=True)
     )
 
     return resample_okx_to_kst_timeframe(
@@ -4141,17 +3690,12 @@ def get_okx_btc_timeframe(timeframe):
 # BTC 당일 변동률
 # =========================================================
 
-def calculate_btc_daily_change(
-    price,
-    daily_df=None
-):
+def calculate_btc_daily_change(price, daily_df=None):
     if price is None:
         return None
 
     if daily_df is None:
-        daily_df = get_okx_btc_timeframe(
-            "1d"
-        )
+        daily_df = get_okx_btc_timeframe("1d")
 
     if daily_df.empty:
         return None
@@ -4168,17 +3712,12 @@ def calculate_btc_daily_change(
     if matched.empty:
         return None
 
-    daily_open = float(
-        matched.iloc[-1]["open"]
-    )
+    daily_open = float(matched.iloc[-1]["open"])
 
     if daily_open <= 0:
         return None
 
-    return (
-        (price - daily_open)
-        / daily_open * 100
-    )
+    return (price - daily_open) / daily_open * 100
 
 
 # =========================================================
@@ -4192,16 +3731,12 @@ def update_okx_btc():
     global latest_btc_volume_data
 
     price = okx_price()
-
     latest_btc_okx_price = price
 
     if price is None:
         return
 
-    latest_btc_volume_data = (
-        calculate_okx_btc_volume()
-    )
-
+    latest_btc_volume_data = calculate_okx_btc_volume()
     latest_btc_timeframe_data = {}
 
     daily_df = None
@@ -4209,19 +3744,13 @@ def update_okx_btc():
     for timeframe in get_active_timeframes():
 
         try:
-            df = get_okx_btc_timeframe(
-                timeframe
-            )
+            df = get_okx_btc_timeframe(timeframe)
 
             if timeframe == "1d":
                 daily_df = df.copy(deep=True)
 
             latest_btc_timeframe_data[timeframe] = (
-                analyze_candles(
-                    df,
-                    timeframe,
-                    price
-                )
+                analyze_candles(df, timeframe, price)
             )
 
         except Exception as e:
@@ -4236,11 +3765,9 @@ def update_okx_btc():
                 empty_analysis(timeframe)
             )
 
-    latest_btc_daily_change = (
-        calculate_btc_daily_change(
-            price,
-            daily_df
-        )
+    latest_btc_daily_change = calculate_btc_daily_change(
+        price,
+        daily_df
     )
 
     log.info(
@@ -4259,7 +3786,6 @@ def update_dashboard():
         return
 
     try:
-
         if USE_OKX == "Y":
             update_okx_btc()
 
@@ -4267,11 +3793,7 @@ def update_dashboard():
             update_upbit()
 
     except Exception as e:
-
-        log.exception(
-            "업데이트 오류: %s",
-            e
-        )
+        log.exception("업데이트 오류: %s", e)
 
     finally:
         update_lock.release()
@@ -4324,23 +3846,16 @@ def fmt_change(v):
         return '<span class="zero">-</span>'
 
     if v > 0:
-        return (
-            f'<span class="up">'
-            f'▲ +{v:.2f}%</span>'
-        )
+        return f'<span class="up">▲ +{v:.2f}%</span>'
 
     if v < 0:
-        return (
-            f'<span class="down">'
-            f'▼ {v:.2f}%</span>'
-        )
+        return f'<span class="down">▼ {v:.2f}%</span>'
 
     return '<span class="zero">0.00%</span>'
 
 
 def fmt_stop_loss(v):
     v = number(v)
-
     return "-" if v is None else f"{v:g}%"
 
 
@@ -4352,14 +3867,10 @@ def alignment_badge(row, candle=False):
     if not candle and USE_SIGNAL_EMA_ALIGNMENT != "Y":
         return ""
 
-    direction = row.get(
-        "ema_alignment_direction"
-    )
+    direction = row.get("ema_alignment_direction")
 
     try:
-        count = int(
-            row.get("ema_alignment_count", 0)
-        )
+        count = int(row.get("ema_alignment_count", 0))
 
     except (TypeError, ValueError):
         return ""
@@ -4377,21 +3888,16 @@ def alignment_badge(row, candle=False):
     )
 
     css = (
-
-        f"candle-alignment-count "
-        f"candle-alignment-{direction}"
-
-        if candle else
-
-        f"ema-alignment-badge "
-        f"ema-{direction}-badge"
+        f"candle-alignment-count candle-alignment-{direction}"
+        if candle
+        else f"ema-alignment-badge ema-{direction}-badge"
     )
 
-    return f"""
-        <span class="{css}">
-            {label} {count}/{ALIGNMENT_SIGNAL_MAX_CANDLES}
-        </span>
-    """
+    return (
+        f'<span class="{css}">'
+        f'{label} {count}/{ALIGNMENT_SIGNAL_MAX_CANDLES}'
+        f'</span>'
+    )
 
 
 # =========================================================
@@ -4401,42 +3907,28 @@ def alignment_badge(row, candle=False):
 def coin_subline_html(row):
     statuses = []
 
-    for status in row.get(
-        "market_status",
-        []
-    ):
+    for status in row.get("market_status", []):
 
         if status == "유의":
-
-            statuses.append("""
-                <span class="market-status-badge market-status-warning">
-                    유의 종목
-                </span>
-            """)
+            statuses.append(
+                '<span class="market-status-badge market-status-warning">'
+                '유의 종목</span>'
+            )
 
         elif status == "시장경보":
+            statuses.append(
+                '<span class="market-status-badge market-status-caution">'
+                '시장경보</span>'
+            )
 
-            statuses.append("""
-                <span class="market-status-badge market-status-caution">
-                    시장경보
-                </span>
-            """)
-
-    if "4h" in row.get(
-        "signal_timeframes",
-        []
-    ):
-
-        statuses.append("""
-            <span class="four-hour-pass-badge">
-                4시간 통과
-            </span>
-        """)
+    if "4h" in row.get("signal_timeframes", []):
+        statuses.append(
+            '<span class="four-hour-pass-badge">4시간 통과</span>'
+        )
 
     status_html = ""
 
     if statuses:
-
         status_html = (
             '<span class="coin-sub-status">'
             + "".join(statuses)
@@ -4445,23 +3937,13 @@ def coin_subline_html(row):
 
     return f"""
     <div class="coin-subline">
-
         <span class="coin-sub-price">
-            현재가
-            <strong>
-                {fmt_price(row.get("current_price"))}
-            </strong>
+            현재가 <strong>{fmt_price(row.get("current_price"))}</strong>
         </span>
-
         <span class="coin-sub-change">
-            변동률
-            <strong>
-                {fmt_change(row.get("daily_change"))}
-            </strong>
+            <strong>{fmt_change(row.get("daily_change"))}</strong>
         </span>
-
         {status_html}
-
     </div>
     """
 
@@ -4474,43 +3956,21 @@ def candle_icon_html(candle):
     try:
         o, h, l, c = [
             float(candle[key])
-            for key in (
-                "open",
-                "high",
-                "low",
-                "close"
-            )
+            for key in ("open", "high", "low", "close")
         ]
 
     except Exception:
-        return """
-            <div class="candle-pattern-visual empty">
-                —
-            </div>
-        """
+        return '<div class="candle-pattern-visual empty">—</div>'
 
-    if any(
-        pd.isna(v)
-        for v in (o, h, l, c)
-    ):
-        return """
-            <div class="candle-pattern-visual empty">
-                —
-            </div>
-        """
+    if any(pd.isna(v) for v in (o, h, l, c)):
+        return '<div class="candle-pattern-visual empty">—</div>'
 
     if h < l or h < max(o, c) or l > min(o, c):
-        return """
-            <div class="candle-pattern-visual empty">
-                —
-            </div>
-        """
+        return '<div class="candle-pattern-visual empty">—</div>'
 
     direction = (
-        "bullish"
-        if c > o
-        else "bearish"
-        if c < o
+        "bullish" if c > o
+        else "bearish" if c < o
         else "neutral"
     )
 
@@ -4521,40 +3981,20 @@ def candle_icon_html(candle):
         height = 3
 
     else:
-        top = (
-            (h - max(o, c))
-            / candle_range * 27
-        )
+        top = (h - max(o, c)) / candle_range * 27
+        height = abs(c - o) / candle_range * 27
 
-        height = (
-            abs(c - o)
-            / candle_range * 27
-        )
-
-    top = max(
-        0,
-        min(27, top)
-    )
-
-    height = max(
-        1,
-        min(27 - top, height)
-    )
+    top = max(0, min(27, top))
+    height = max(1, min(27 - top, height))
 
     return f"""
     <div class="candle-pattern-visual actual-candle">
-
         <div class="mini-candle {direction}">
-
             <span class="wick"></span>
-
-            <span
-                class="body"
-                style="top:{top:.2f}px;height:{height:.2f}px;"
-            ></span>
-
+            <span class="body"
+                  style="top:{top:.2f}px;height:{height:.2f}px;">
+            </span>
         </div>
-
     </div>
     """
 
@@ -4574,73 +4014,44 @@ def candle_change_html(v):
     else:
         css, text = "zero", "0.00%"
 
-    return f"""
-        <div class="candle-change candle-change-{css}">
-            {text}
-        </div>
-    """
+    return (
+        f'<div class="candle-change candle-change-{css}">'
+        f'{text}</div>'
+    )
 
 
 def rsi_html(v):
     v = number(v)
 
     if v is None:
-        return """
-            <div class="rsi-value rsi-unavailable">
-                RSI -
-            </div>
-        """
+        return '<div class="rsi-value rsi-unavailable">RSI -</div>'
 
     css = (
-        "low"
-        if v <= 50
-        else "middle"
-        if v < 70
+        "low" if v <= 50
+        else "middle" if v < 70
         else "high"
     )
 
-    return f"""
-        <div class="rsi-value rsi-{css}">
-            RSI {v:.1f}
-        </div>
-    """
+    return f'<div class="rsi-value rsi-{css}">RSI {v:.1f}</div>'
 
 
-def candle_trade_value_html(
-    v,
-    currency="원"
-):
+def candle_trade_value_html(v, currency="원"):
     text = (
         "-"
         if number(v) is None
         else f"{fmt_vol(v)} {currency}"
     )
 
-    return f"""
-        <div class="candle-trade-value">
-            {text}
-        </div>
-    """
+    return f'<div class="candle-trade-value">{text}</div>'
 
 
 # =========================================================
 # 매수 버튼 데이터 속성
 # =========================================================
 
-def buy_button_attributes(
-    market,
-    timeframe,
-    candle_start
-):
-    market = html.escape(
-        str(market),
-        quote=True
-    )
-
-    timeframe = html.escape(
-        str(timeframe),
-        quote=True
-    )
+def buy_button_attributes(market, timeframe, candle_start):
+    market = html.escape(str(market), quote=True)
+    timeframe = html.escape(str(timeframe), quote=True)
 
     start = html.escape(
         candle_time_key(candle_start),
@@ -4656,7 +4067,7 @@ def buy_button_attributes(
 
 # =========================================================
 # 자동 예약매수 제어판
-# BTC 시황 바로 아래 표시
+# 컴팩트 디자인
 # =========================================================
 
 def auto_buy_panel():
@@ -4685,24 +4096,13 @@ def auto_buy_panel():
     )
 
     if enabled and available:
-
-        description = (
-            "SIGNAL 종목 감시 중 · "
-            "캔들 마감 후 자동매수"
-        )
+        description = "SIGNAL 감시 중 · 종가매수"
 
     elif enabled:
-
-        description = (
-            "자동매수 설정 ON · "
-            "현재 매수 기능 비활성화"
-        )
+        description = "설정 ON · 매수 기능 비활성화"
 
     else:
-
-        description = (
-            "자동 예약매수가 중지되어 있습니다."
-        )
+        description = "자동 예약매수 중지"
 
     active = ", ".join(
         get_timeframe_label(tf)
@@ -4725,133 +4125,59 @@ def auto_buy_panel():
     <section class="auto-buy-panel {panel_css}">
 
         <div class="auto-buy-header">
-
-            <div class="auto-buy-identity">
-
-                <div class="auto-icon">
-                    A
-                </div>
-
-                <div>
-
-                    <div class="auto-buy-title">
-                        자동 예약매수
-                    </div>
-
-                    <div class="auto-buy-subtitle">
-                        SIGNAL AUTO BUY
-                    </div>
-
-                </div>
-
+            <div class="auto-buy-title">
+                자동 예약매수
+                <span class="auto-timeframe">{active}봉</span>
             </div>
 
             <span class="auto-state {status_css}">
                 <span class="state-dot"></span>
                 {status}
             </span>
-
         </div>
 
         <div class="auto-buy-grid">
 
             <div class="auto-stat">
-
                 <span>손절률</span>
-
-                <strong class="down">
-                    {AUTO_BUY_STOP_LOSS}%
-                </strong>
-
-                <small>고정</small>
-
+                <strong class="down">{AUTO_BUY_STOP_LOSS}%</strong>
             </div>
 
             <div class="auto-stat">
-
                 <span>예약대기</span>
-
-                <strong class="yellow">
-                    {info["pending"]}
-                </strong>
-
-                <small>전송중 {info["sending"]}</small>
-
+                <strong class="yellow">{info["pending"]}건</strong>
             </div>
 
             <div class="auto-stat">
-
-                <span>자동매수 완료</span>
-
-                <strong class="up">
-                    {info["completed"]}
-                </strong>
-
-                <small>표시 중인 기록</small>
-
+                <span>매수완료</span>
+                <strong class="up">{info["completed"]}건</strong>
             </div>
-
-        </div>
-
-        <div class="auto-buy-meta">
-
-            <span>
-                시간봉
-                <strong>{active}</strong>
-            </span>
-
-            <span>
-                매수방식
-                <strong>종가</strong>
-            </span>
-
-            <span>
-                감시주기
-                <strong>{UPDATE_MINUTES}분</strong>
-            </span>
 
         </div>
 
         <div class="auto-buy-buttons">
 
-            <button
-                type="button"
-                class="auto-control auto-enable"
-                data-auto-buy-toggle="1"
-                {on_disabled}
-            >
-                ▶ 자동매수 ON
+            <button type="button"
+                    class="auto-control auto-enable"
+                    data-auto-buy-toggle="1"
+                    {on_disabled}>
+                자동매수 ON
             </button>
 
-            <button
-                type="button"
-                class="auto-control auto-disable"
-                data-auto-buy-toggle="0"
-                {off_disabled}
-            >
-                ■ 자동매수 OFF
+            <button type="button"
+                    class="auto-control auto-disable"
+                    data-auto-buy-toggle="0"
+                    {off_disabled}>
+                자동매수 OFF
             </button>
 
         </div>
 
         <div class="auto-buy-description">
-
-            <span class="auto-description-dot"></span>
-
-            {description}
-
-        </div>
-
-        <div class="auto-buy-flow">
-
-            <span>SIGNAL</span>
-            <b>→</b>
-            <span>자동예약</span>
-            <b>→</b>
-            <span>종가마감</span>
-            <b>→</b>
-            <span>매수전송</span>
-
+            <span>{description}</span>
+            <span>
+                {UPDATE_MINUTES}분 감시 · 전송중 {info["sending"]}건
+            </span>
         </div>
 
     </section>
@@ -4868,9 +4194,7 @@ def common_buy_buttons_html(
     analysis,
     reservation_states=None
 ):
-    candles = analysis.get(
-        "last_three_patterns"
-    ) or []
+    candles = analysis.get("last_three_patterns") or []
 
     if not market or not candles:
         return ""
@@ -4882,12 +4206,7 @@ def common_buy_buttons_html(
     )
 
     now = datetime.now(KST)
-
-    start = get_candle_start(
-        now,
-        timeframe
-    )
-
+    start = get_candle_start(now, timeframe)
     start_key = candle_time_key(start)
 
     end = start + timedelta(
@@ -4895,11 +4214,7 @@ def common_buy_buttons_html(
     )
 
     reservation = reservation_states.get(
-        (
-            market,
-            timeframe,
-            start_key
-        ),
+        (market, timeframe, start_key),
         {}
     )
 
@@ -4908,8 +4223,7 @@ def common_buy_buttons_html(
 
     current_candle = next(
         (
-            c
-            for c in reversed(candles)
+            c for c in reversed(candles)
             if c["start"] == start
         ),
         None
@@ -4949,44 +4263,36 @@ def common_buy_buttons_html(
         )
 
     elif status == "sending":
-
         reserve_css = "reserve-complete-button"
         reserve_text = "전송중"
 
     elif status == "sent":
-
         reserve_css = "reserve-sent-button"
         reserve_text = "매수완료"
 
     elif status in ("unknown", "interrupted"):
-
         reserve_css = "reserve-error-button"
         reserve_text = "처리중단"
 
     elif status == "failed":
-
         reserve_css = "reserve-error-button"
         reserve_text = "매수미전송"
 
     numbers = "".join(
-
         f"""
-        <button
-            type="button"
-            class="stop-loss-button"
-            data-stop-loss="{n}"
-            aria-pressed="false"
-            {"" if enabled else "disabled"}
-        >
+        <button type="button"
+                class="stop-loss-button"
+                data-stop-loss="{n}"
+                aria-pressed="false"
+                {"" if enabled else "disabled"}>
             {n}
         </button>
         """
-
         for n in STOP_LOSS_OPTIONS
     )
 
     reservation_note = (
-        f'예약 마감: {end.strftime("%m/%d %H:%M")} · KST'
+        f'예약마감 {end.strftime("%m/%d %H:%M")} · KST'
     )
 
     if current_candle is None:
@@ -5000,11 +4306,8 @@ def common_buy_buttons_html(
         saved = reservation.get("stop_loss")
 
         saved_text = (
-
             fmt_stop_loss(saved)
-
             if saved is not None
-
             else "기존 종가 변동률 방식"
         )
 
@@ -5015,8 +4318,7 @@ def common_buy_buttons_html(
         )
 
         reservation_note = (
-            f"{source_text} 대기 · "
-            f"손절률 {saved_text} · "
+            f"{source_text} 대기 · 손절 {saved_text} · "
             f'{end.strftime("%m/%d %H:%M")} 마감'
         )
 
@@ -5024,16 +4326,10 @@ def common_buy_buttons_html(
     <div class="common-buy-panel" data-selected-stop="">
 
         <div class="stop-loss-heading">
-
-            <strong>수동 매수 · 손절가 %</strong>
-
-            <span
-                class="stop-loss-selected"
-                aria-live="polite"
-            >
-                손절률 미선택
+            <strong>손절률 %</strong>
+            <span class="stop-loss-selected" aria-live="polite">
+                미선택
             </span>
-
         </div>
 
         <div class="stop-loss-grid">
@@ -5042,25 +4338,21 @@ def common_buy_buttons_html(
 
         <div class="common-buy-actions">
 
-            <button
-                type="button"
-                class="candle-buy-button market-buy-button"
-                data-action="market"
-                data-available="{int(market_allowed)}"
-                {attributes}
-                disabled
-            >
+            <button type="button"
+                    class="candle-buy-button market-buy-button"
+                    data-action="market"
+                    data-available="{int(market_allowed)}"
+                    {attributes}
+                    disabled>
                 시장가 매수
             </button>
 
-            <button
-                type="button"
-                class="candle-buy-button {reserve_css}"
-                data-action="reserve"
-                data-available="{int(reserve_allowed)}"
-                {attributes}
-                disabled
-            >
+            <button type="button"
+                    class="candle-buy-button {reserve_css}"
+                    data-action="reserve"
+                    data-available="{int(reserve_allowed)}"
+                    {attributes}
+                    disabled>
                 {reserve_text}
             </button>
 
@@ -5078,13 +4370,9 @@ def common_buy_buttons_html(
 # 최근 캔들 표시
 # =========================================================
 
-def last_three_pattern_html(
-    row,
-    trade_currency="원"
-):
+def last_three_pattern_html(row, trade_currency="원"):
     candles = (
-        row.get("last_three_patterns")
-        or []
+        row.get("last_three_patterns") or []
     )[-DISPLAY_CANDLE_COUNT:]
 
     boxes = []
@@ -5092,8 +4380,7 @@ def last_three_pattern_html(
     for i, candle in enumerate(candles):
 
         parts = (
-            candle.get("label")
-            or "-"
+            candle.get("label") or "-"
         ).split(" ", 1)
 
         date = html.escape(parts[0])
@@ -5105,12 +4392,9 @@ def last_three_pattern_html(
         )
 
         live = (
-
             '<span class="candle-live">진행</span>'
-
             if i == len(candles) - 1
             and candle.get("active")
-
             else ""
         )
 
@@ -5119,30 +4403,18 @@ def last_three_pattern_html(
         for kind in ("golden", "death"):
 
             if any(
-
                 candle.get(
                     f"ema_{kind}_cross_{fast}_{slow}"
                 ) is True
-
                 for fast, slow in get_ema_pairs()
-
             ):
-
-                classes.append(
-                    f"ema-{kind}-cross-card"
-                )
+                classes.append(f"ema-{kind}-cross-card")
 
         if candle.get("rsi_bullish_breakout") is True:
-
-            classes.append(
-                "rsi-bullish-breakout-card"
-            )
+            classes.append("rsi-bullish-breakout-card")
 
         elif candle.get("rsi_bearish_breakout") is True:
-
-            classes.append(
-                "rsi-bearish-breakout-card"
-            )
+            classes.append("rsi-bearish-breakout-card")
 
         card_class = " ".join(classes)
 
@@ -5150,71 +4422,44 @@ def last_three_pattern_html(
         <div class="three-candle-item {card_class}">
 
             <div class="three-candle-label">
-
-                <div class="candle-date">
-                    {date}
-                </div>
-
-                <div class="candle-time">
-                    {clock} {live}
-                </div>
-
+                <div class="candle-date">{date}</div>
+                <div class="candle-time">{clock} {live}</div>
                 {alignment_badge(candle, candle=True)}
-
             </div>
 
             <div class="three-candle-pattern">
-
                 <div class="candle-display-row">
-
                     <div class="pattern-box actual-single-candle">
-
                         {candle_icon_html(candle)}
-
                     </div>
-
                 </div>
-
             </div>
 
             <div class="three-candle-change">
-
                 {candle_change_html(candle.get("change"))}
-
             </div>
 
             <div class="three-candle-rsi">
-
                 {rsi_html(candle.get("rsi"))}
-
             </div>
 
             <div class="three-candle-volume">
-
                 {candle_trade_value_html(
                     candle.get("trade_value"),
                     trade_currency
                 )}
-
             </div>
 
         </div>
         """)
 
-    count = max(
-        1,
-        len(candles)
-    )
+    count = max(1, len(candles))
 
     return (
-
         '<div class="three-candle-list" '
-        f'style="grid-template-columns:'
-        f'repeat({count},minmax(0,1fr));">'
-
+        f'style="grid-template-columns:repeat({count},minmax(0,1fr));">'
         + "".join(boxes)
-
-        + "</div>"
+        + '</div>'
     )
 
 
@@ -5227,7 +4472,6 @@ def market_buy_section(market_buy_records):
         return ""
 
     status_labels = {
-
         "preparing": "매수준비중",
         "sending": "매수전송중",
         "sent": "매수완료",
@@ -5262,30 +4506,22 @@ def market_buy_section(market_buy_records):
         )
 
         stop_loss = (
-
             row.get("stop_loss")
-
             if row.get("stop_loss_ready", 1) == 1
-
             else None
         )
 
-        manual = (
-            row.get("stop_loss_mode") == "manual"
-        )
+        manual = row.get("stop_loss_mode") == "manual"
 
         stop_label = (
-            "손절률"
+            "손절"
             if manual
             else "변동률"
         )
 
         stop_text = (
-
             fmt_stop_loss(stop_loss)
-
             if manual
-
             else fmt_change(stop_loss)
         )
 
@@ -5320,12 +4556,9 @@ def market_buy_section(market_buy_records):
 
         if status == "failed" and row.get("error_message"):
 
-            error_message = str(
-                row["error_message"]
-            )
+            error_message = str(row["error_message"])
 
             if not error_message.startswith("웹훅"):
-
                 error_html = (
                     '<div class="reservation-error">'
                     + html.escape(error_message)
@@ -5333,63 +4566,32 @@ def market_buy_section(market_buy_records):
                 )
 
         if status == "sent":
-
-            item_css = (
-                "reservation-item "
-                "market-buy-history-item"
-            )
-
+            item_css = "reservation-item market-buy-history-item"
             status_css = "buy-completed-badge"
 
         elif status in ("preparing", "sending"):
-
-            item_css = (
-                "reservation-item "
-                "market-buy-pending-item"
-            )
-
-            status_css = (
-                "buy-completed-badge "
-                "buy-pending-badge"
-            )
+            item_css = "reservation-item market-buy-pending-item"
+            status_css = "buy-completed-badge buy-pending-badge"
 
         elif status in ("unknown", "interrupted"):
-
-            item_css = (
-                "reservation-item "
-                "market-buy-pending-item"
-            )
-
-            status_css = (
-                "buy-completed-badge "
-                "buy-unknown-badge"
-            )
+            item_css = "reservation-item market-buy-pending-item"
+            status_css = "buy-completed-badge buy-unknown-badge"
 
         else:
-
-            item_css = (
-                "reservation-item "
-                "market-buy-failed-item"
-            )
-
-            status_css = (
-                "buy-completed-badge "
-                "buy-failed-badge"
-            )
+            item_css = "reservation-item market-buy-failed-item"
+            status_css = "buy-completed-badge buy-failed-badge"
 
         delete_html = ""
 
         if status in ("sent", "failed"):
 
             delete_html = f"""
-            <button
-                type="button"
-                class="candle-buy-button history-delete-button"
-                data-action="delete_market"
-                data-request-id="{request_id}"
-                {attributes}
-                {delete_disabled}
-            >
+            <button type="button"
+                    class="candle-buy-button history-delete-button"
+                    data-action="delete_market"
+                    data-request-id="{request_id}"
+                    {attributes}
+                    {delete_disabled}>
                 삭제
             </button>
             """
@@ -5397,20 +4599,10 @@ def market_buy_section(market_buy_records):
         completed_html = ""
 
         if status == "sent":
+            completed_html = f'<span>완료 {updated_at}</span>'
 
-            completed_html = f"""
-                <span>완료: {updated_at}</span>
-            """
-
-        elif status in (
-            "unknown",
-            "interrupted",
-            "failed"
-        ):
-
-            completed_html = f"""
-                <span>처리: {updated_at}</span>
-            """
+        elif status in ("unknown", "interrupted", "failed"):
+            completed_html = f'<span>처리 {updated_at}</span>'
 
         boxes.append(f"""
         <div class="{item_css}">
@@ -5419,34 +4611,20 @@ def market_buy_section(market_buy_records):
 
                 <div class="reservation-title">
 
-                    <strong>
-                        {html.escape(market.replace("KRW-", ""))}
-                    </strong>
-
-                    <span class="manual-source-badge">
-                        MANUAL
-                    </span>
-
-                    <span>
-                        {get_timeframe_label(timeframe)}
-                    </span>
+                    <strong>{html.escape(market.replace("KRW-", ""))}</strong>
+                    <span class="manual-source-badge">수동</span>
+                    <span>{get_timeframe_label(timeframe)}</span>
+                    <span class="yellow">{stop_label} {stop_text}</span>
 
                 </div>
 
                 <div class="reservation-time">
-
-                    {candle_label}: {start.strftime("%m/%d %H:%M")}
-
-                    · {stop_label}: {stop_text}
-
+                    {candle_label} {start.strftime("%m/%d %H:%M")}
                 </div>
 
                 <div class="buy-history-detail">
-
-                    <span>매수 요청: {requested_at}</span>
-
+                    <span>요청 {requested_at}</span>
                     {completed_html}
-
                 </div>
 
                 {error_html}
@@ -5454,13 +4632,8 @@ def market_buy_section(market_buy_records):
             </div>
 
             <div class="buy-history-actions">
-
-                <span class="{status_css}">
-                    {status_text}
-                </span>
-
+                <span class="{status_css}">{status_text}</span>
                 {delete_html}
-
             </div>
 
         </div>
@@ -5470,27 +4643,17 @@ def market_buy_section(market_buy_records):
     <section class="reservation-panel market-buy-history-panel">
 
         <div class="panel-heading">
-
             <div class="heading-title">
-
                 <span class="heading-mark market-buy-history-mark"></span>
-
                 시장가 매수
-
                 <span class="heading-count">
                     전체 {len(market_buy_records)}
                 </span>
-
                 <span class="heading-count">
                     완료 {completed_count}
                 </span>
-
             </div>
-
-            <span class="update-time">
-                웹훅 전송 시도 기준
-            </span>
-
+            <span class="update-time">전송 시도 기준</span>
         </div>
 
         {''.join(boxes)}
@@ -5505,11 +4668,8 @@ def market_buy_section(market_buy_records):
 
 def reservation_section(reservation_states):
     reservations = [
-
         row
-
         for row in reservation_states.values()
-
         if row["status"] in (
             "pending",
             "sending",
@@ -5518,7 +4678,6 @@ def reservation_section(reservation_states):
             "interrupted",
             "failed"
         )
-
         and not (
             row["status"] in ("sent", "failed")
             and row.get("hidden", 0) == 1
@@ -5529,14 +4688,12 @@ def reservation_section(reservation_states):
         return ""
 
     active_reservations = [
-        row
-        for row in reservations
+        row for row in reservations
         if row["status"] != "sent"
     ]
 
     completed_reservations = [
-        row
-        for row in reservations
+        row for row in reservations
         if row["status"] == "sent"
     ]
 
@@ -5550,8 +4707,7 @@ def reservation_section(reservation_states):
     )
 
     reservations = (
-        active_reservations
-        + completed_reservations
+        active_reservations + completed_reservations
     )
 
     pending_count = sum(
@@ -5565,9 +4721,7 @@ def reservation_section(reservation_states):
         for row in reservations
     )
 
-    completed_count = len(
-        completed_reservations
-    )
+    completed_count = len(completed_reservations)
 
     status_labels = {
         "pending": "예약대기",
@@ -5596,10 +4750,7 @@ def reservation_section(reservation_states):
         status = row["status"]
         source = row.get("source", "manual")
 
-        label = status_labels.get(
-            status,
-            status
-        )
+        label = status_labels.get(status, status)
 
         attributes = buy_button_attributes(
             market,
@@ -5608,47 +4759,31 @@ def reservation_section(reservation_states):
         )
 
         source_badge = (
-
-            '<span class="auto-source-badge">AUTO</span>'
-
+            '<span class="auto-source-badge">자동</span>'
             if source == "auto"
-
-            else
-
-            '<span class="manual-source-badge">MANUAL</span>'
+            else '<span class="manual-source-badge">수동</span>'
         )
 
         cancel_disabled = (
-
             ""
-
             if status == "pending"
             and ORDER_DASHBOARD_PASSWORD
-
             else "disabled"
         )
 
         delete_disabled = (
-
             ""
-
             if ORDER_DASHBOARD_PASSWORD
-
             else "disabled"
         )
 
         error_html = ""
 
-        if status in ("pending", "failed") and row.get(
-            "error_message"
-        ):
+        if status in ("pending", "failed") and row.get("error_message"):
 
-            error_message = str(
-                row["error_message"]
-            )
+            error_message = str(row["error_message"])
 
             if not error_message.startswith("웹훅"):
-
                 error_html = (
                     '<div class="reservation-error">'
                     + html.escape(error_message)
@@ -5656,39 +4791,26 @@ def reservation_section(reservation_states):
                 )
 
         stop = row.get("stop_loss")
-
         stop_html = ""
 
         if stop is not None:
-
-            stop_html = f"""
-            <div class="buy-history-detail">
-
-                <span>
-                    손절률:
-                    <strong class="yellow">
-                        {fmt_stop_loss(stop)}
-                    </strong>
-                </span>
-
-            </div>
-            """
+            stop_html = (
+                f'<span class="yellow">'
+                f'손절 {fmt_stop_loss(stop)}</span>'
+            )
 
         elif status in ("pending", "sending"):
-
-            stop_html = """
-                <div class="buy-history-detail">
-                    기존 종가 변동률 방식
-                </div>
-            """
+            stop_html = (
+                '<span class="legacy-stop">'
+                '기존 종가 변동률 방식</span>'
+            )
 
         completed_html = ""
 
-        status_html = f"""
-            <span class="reservation-status">
-                {html.escape(label)}
-            </span>
-        """
+        status_html = (
+            f'<span class="reservation-status">'
+            f'{html.escape(label)}</span>'
+        )
 
         if status in ("sent", "failed"):
 
@@ -5705,37 +4827,24 @@ def reservation_section(reservation_states):
             change_html = ""
 
             if stop is None:
-
-                change_html = f"""
-                    <span>
-                        종가 변동률:
-                        {fmt_change(row.get("final_change"))}
-                    </span>
-                """
+                change_html = (
+                    f'<span>종가 변동률: '
+                    f'{fmt_change(row.get("final_change"))}</span>'
+                )
 
             completed_html = f"""
             <div class="buy-history-detail">
-
-                <span>
-                    {time_label}: {processed_at}
-                </span>
-
+                <span>{time_label} {processed_at}</span>
                 {change_html}
-
             </div>
             """
 
             status_html = ""
 
             badge_css = (
-
                 "buy-completed-badge"
-
                 if status == "sent"
-
-                else
-
-                "buy-completed-badge buy-failed-badge"
+                else "buy-completed-badge buy-failed-badge"
             )
 
             action_html = f"""
@@ -5745,13 +4854,11 @@ def reservation_section(reservation_states):
                     {html.escape(label)}
                 </span>
 
-                <button
-                    type="button"
-                    class="candle-buy-button history-delete-button"
-                    data-action="delete_reservation"
-                    {attributes}
-                    {delete_disabled}
-                >
+                <button type="button"
+                        class="candle-buy-button history-delete-button"
+                        data-action="delete_reservation"
+                        {attributes}
+                        {delete_disabled}>
                     삭제
                 </button>
 
@@ -5761,33 +4868,22 @@ def reservation_section(reservation_states):
         else:
 
             action_html = f"""
-            <button
-                type="button"
-                class="candle-buy-button reserve-cancel-button reservation-list-cancel"
-                data-action="cancel"
-                {attributes}
-                {cancel_disabled}
-            >
+            <button type="button"
+                    class="candle-buy-button reserve-cancel-button reservation-list-cancel"
+                    data-action="cancel"
+                    {attributes}
+                    {cancel_disabled}>
                 예약취소
             </button>
             """
 
         if status == "sent":
-
-            item_css = (
-                "reservation-item "
-                "reservation-completed-item"
-            )
+            item_css = "reservation-item reservation-completed-item"
 
         elif status == "failed":
-
-            item_css = (
-                "reservation-item "
-                "market-buy-failed-item"
-            )
+            item_css = "reservation-item market-buy-failed-item"
 
         else:
-
             item_css = "reservation-item"
 
         if source == "auto":
@@ -5800,34 +4896,20 @@ def reservation_section(reservation_states):
 
                 <div class="reservation-title">
 
-                    <strong>
-                        {html.escape(market.replace("KRW-", ""))}
-                    </strong>
-
+                    <strong>{html.escape(market.replace("KRW-", ""))}</strong>
                     {source_badge}
-
-                    <span>
-                        {get_timeframe_label(timeframe)}
-                    </span>
-
+                    <span>{get_timeframe_label(timeframe)}</span>
+                    {stop_html}
                     {status_html}
 
                 </div>
 
                 <div class="reservation-time">
-
                     {start.strftime("%m/%d %H:%M")}
-
-                    ~
-
-                    {end.strftime("%m/%d %H:%M")}
-
+                    ~ {end.strftime("%m/%d %H:%M")}
                 </div>
 
-                {stop_html}
-
                 {completed_html}
-
                 {error_html}
 
             </div>
@@ -5862,9 +4944,7 @@ def reservation_section(reservation_states):
 
             </div>
 
-            <span class="update-time">
-                종가 마감 후 실행
-            </span>
+            <span class="update-time">종가 실행</span>
 
         </div>
 
@@ -5880,25 +4960,15 @@ def reservation_section(reservation_states):
 
 def pass_badge(passed, prefix=""):
     css = "pass" if passed else "fail"
+    text = "통과" if passed else "미통과"
 
-    text = (
-        "통과"
-        if passed
-        else "미통과"
+    return (
+        f'<span class="timeframe-{css}">'
+        f'{prefix}SIGNAL {text}</span>'
     )
 
-    return f"""
-        <span class="timeframe-{css}">
-            {prefix}SIGNAL {text}
-        </span>
-    """
 
-
-def signal_checklist_html(
-    row,
-    timeframe,
-    analysis
-):
+def signal_checklist_html(row, timeframe, analysis):
     if SHOW_SIGNAL_CHECKLIST != "Y":
         return ""
 
@@ -5908,9 +4978,7 @@ def signal_checklist_html(
     )
 
     condition_map = {
-
         key: (label, use)
-
         for key, label, use in get_signal_conditions()
     }
 
@@ -5928,24 +4996,20 @@ def signal_checklist_html(
             items.append((key, label))
 
     if any(
-
         use == "Y"
-
         for _, _, use in get_ema_settings()
     ):
 
         if USE_SIGNAL_EMA_ALIGNMENT == "Y":
 
-            items.append((
-                "ema_alignment",
-                get_ema_condition_text()
-            ))
+            items.append(
+                ("ema_alignment", get_ema_condition_text())
+            )
 
             if USE_SIGNAL_EMA_ALIGNMENT_COUNT_CHECKLIST == "Y":
 
                 items.append((
                     "ema_alignment_count",
-
                     f"EMA 배열 카운팅 "
                     f"{ALIGNMENT_SIGNAL_MIN_CANDLES}~"
                     f"{ALIGNMENT_SIGNAL_MAX_CANDLES}"
@@ -5957,7 +5021,6 @@ def signal_checklist_html(
 
             items.append((
                 f"ema_cross_{fast}_{slow}",
-
                 f"최근 {DISPLAY_CANDLE_COUNT}개 봉 "
                 f"EMA{fast} ↔ EMA{slow} 골든크로스 발생"
             ))
@@ -5972,44 +5035,26 @@ def signal_checklist_html(
         value = checks.get(key)
 
         if value is True:
-
-            symbol = "✓"
-            css = "check-pass"
-            text = "통과"
+            symbol, css, text = "✓", "check-pass", "통과"
 
         elif value is False:
-
-            symbol = "✕"
-            css = "check-fail"
-            text = "미통과"
+            symbol, css, text = "✕", "check-fail", "미통과"
 
         else:
-
-            symbol = "-"
-            css = "check-unknown"
-            text = "확인불가"
+            symbol, css, text = "-", "check-unknown", "확인불가"
 
         boxes.append(f"""
         <div class="checklist-item">
 
-            <span class="checklist-symbol {css}">
-                {symbol}
-            </span>
-
-            <span class="checklist-label">
-                {html.escape(label)}
-            </span>
-
-            <span class="checklist-status {css}">
-                {text}
-            </span>
+            <span class="checklist-symbol {css}">{symbol}</span>
+            <span class="checklist-label">{html.escape(label)}</span>
+            <span class="checklist-status {css}">{text}</span>
 
         </div>
         """)
 
     passed = timeframe in row.get(
-        "signal_timeframes",
-        []
+        "signal_timeframes", []
     )
 
     return f"""
@@ -6018,15 +5063,12 @@ def signal_checklist_html(
         <div class="checklist-heading">
 
             {get_timeframe_label(timeframe)} 체크리스트
-
             {pass_badge(passed, "이 시간봉 ")}
 
         </div>
 
         <div class="checklist-grid">
-
             {''.join(boxes)}
-
         </div>
 
     </div>
@@ -6051,29 +5093,19 @@ def volume_grid_html(row, css, btc=False):
         if btc:
             label += " 거래대금"
 
-        value = fmt_vol(
-            row.get(key)
-        )
-
+        value = fmt_vol(row.get(key))
         currency = " 💲" if btc else ""
 
         boxes.append(f"""
         <div>
-
             <span>{label}</span>
-
-            <strong>
-                {value}{currency}
-            </strong>
-
+            <strong>{value}{currency}</strong>
         </div>
         """)
 
     return f"""
     <div class="{css}">
-
         {''.join(boxes)}
-
     </div>
     """
 
@@ -6088,13 +5120,10 @@ def timeframe_candle_section(
     analysis,
     reservation_states=None
 ):
-    label = get_timeframe_label(
-        timeframe
-    )
+    label = get_timeframe_label(timeframe)
 
     passed = timeframe in row.get(
-        "signal_timeframes",
-        []
+        "signal_timeframes", []
     )
 
     return f"""
@@ -6102,11 +5131,14 @@ def timeframe_candle_section(
 
         <div class="timeframe-analysis-heading">
 
-            <strong>{label}</strong>
+            <strong>{label}봉</strong>
 
             {pass_badge(passed)}
-
             {alignment_badge(analysis)}
+
+            <span class="candle-heading-meta">
+                최근 {DISPLAY_CANDLE_COUNT}봉 · RSI({RSI_PERIOD})
+            </span>
 
         </div>
 
@@ -6117,20 +5149,6 @@ def timeframe_candle_section(
         )}
 
         <div class="three-candle-section">
-
-            <div class="three-candle-heading">
-
-                최근 {DISPLAY_CANDLE_COUNT}개 봉
-
-                <span>·</span>
-
-                {label}
-
-                <span>·</span>
-
-                RSI({RSI_PERIOD})
-
-            </div>
 
             {last_three_pattern_html(analysis)}
 
@@ -6148,7 +5166,7 @@ def timeframe_candle_section(
 
 
 # =========================================================
-# BTC 시황 HTML
+# BTC 시황
 # =========================================================
 
 def btc_html():
@@ -6158,9 +5176,7 @@ def btc_html():
 
     for timeframe in active:
 
-        analysis = latest_btc_timeframe_data.get(
-            timeframe
-        )
+        analysis = latest_btc_timeframe_data.get(timeframe)
 
         if not analysis:
             continue
@@ -6170,31 +5186,27 @@ def btc_html():
 
             <div class="btc-candle-heading">
 
-                BTC 최근 {DISPLAY_CANDLE_COUNT}개 봉
-
-                · {get_timeframe_label(timeframe)}
-
-                · RSI({RSI_PERIOD})
+                <strong>{get_timeframe_label(timeframe)}봉</strong>
 
                 {alignment_badge(analysis)}
 
+                <span class="candle-heading-meta">
+                    최근 {DISPLAY_CANDLE_COUNT}봉 · RSI({RSI_PERIOD})
+                </span>
+
             </div>
 
-            {last_three_pattern_html(
-                analysis,
-                "💲"
-            )}
+            {last_three_pattern_html(analysis, "💲")}
 
         </div>
         """)
 
     if not active:
-
-        sections.append("""
-            <div class="signal-empty">
-                BTC 표시 시간봉이 설정되지 않았습니다.
-            </div>
-        """)
+        sections.append(
+            '<div class="signal-empty">'
+            'BTC 표시 시간봉이 설정되지 않았습니다.'
+            '</div>'
+        )
 
     return f"""
     <section class="btc-panel">
@@ -6202,28 +5214,12 @@ def btc_html():
         <div class="btc-top">
 
             <div class="btc-label">
-
                 <span class="btc-logo">₿</span>
-
-                <div>
-
-                    <strong>BTC / USDT</strong>
-
-                    <div class="btc-subtitle">
-                        BITCOIN MARKET
-                    </div>
-
-                </div>
-
-                <span class="market-tag">
-                    OKX
-                </span>
-
+                <strong>BTC / USDT</strong>
+                <span class="market-tag">OKX</span>
             </div>
 
-            <span class="update-time">
-                KST 기준
-            </span>
+            <span class="update-time">KST</span>
 
         </div>
 
@@ -6261,11 +5257,8 @@ def coin_card(
     reservation_states=None
 ):
     timeframes = (
-
         row.get("signal_timeframes", [])
-
         if signal
-
         else get_active_timeframes()
     )
 
@@ -6289,7 +5282,6 @@ def coin_card(
             )
 
     if signal:
-
         card_css = "signal-card"
         head_css = "signal-card-top"
         rank_css = "signal-rank"
@@ -6298,7 +5290,6 @@ def coin_card(
         tag = "div"
 
     else:
-
         card_css = "coin-card"
         head_css = "coin-head"
         rank_css = "rank"
@@ -6307,9 +5298,7 @@ def coin_card(
         tag = "article"
 
     rank = row.get(
-
         "volume_rank" if signal else "rank",
-
         "-"
     )
 
@@ -6320,9 +5309,7 @@ def coin_card(
 
             <div class="{identity_css}">
 
-                <span class="{rank_css}">
-                    #{rank}
-                </span>
+                <span class="{rank_css}">#{rank}</span>
 
                 <div class="coin-name-block">
 
@@ -6338,10 +5325,7 @@ def coin_card(
 
         </div>
 
-        {volume_grid_html(
-            row,
-            volume_css
-        )}
+        {volume_grid_html(row, volume_css)}
 
         {''.join(sections)}
 
@@ -6357,57 +5341,43 @@ def signal_section(reservation_states=None):
     active = get_active_timeframes()
 
     conditions = [
-
         label
-
         for _, label, use in get_signal_conditions()
-
         if use == "Y"
     ]
 
     if not active:
 
-        body = """
-            <div class="signal-empty">
-                SIGNAL 시간봉 설정이 없습니다.
-            </div>
-        """
+        body = (
+            '<div class="signal-empty">'
+            'SIGNAL 시간봉 설정이 없습니다.'
+            '</div>'
+        )
 
     elif not conditions:
 
-        body = """
-            <div class="signal-empty">
-                활성화된 SIGNAL 조건이 없습니다.
-            </div>
-        """
+        body = (
+            '<div class="signal-empty">'
+            '활성화된 SIGNAL 조건이 없습니다.'
+            '</div>'
+        )
 
     elif not latest_signal_data:
 
-        body = """
-            <div class="signal-empty">
-
-                <span class="empty-icon">◎</span>
-
-                <strong>현재 SIGNAL 종목 없음</strong>
-
-                <span>조건에 해당하는 종목을 감시 중입니다.</span>
-
-            </div>
-        """
+        body = (
+            '<div class="signal-empty">'
+            '현재 SIGNAL 종목 없음'
+            '</div>'
+        )
 
     else:
 
         body = "".join(
-
             coin_card(
-
                 row,
-
                 signal=True,
-
                 reservation_states=reservation_states
             )
-
             for row in latest_signal_data
         )
 
@@ -6417,29 +5387,21 @@ def signal_section(reservation_states=None):
     )
 
     if conditions:
-
         texts = [
             "시간봉별 활성 조건 모두 통과",
             *conditions
         ]
 
     else:
-
-        texts = [
-            "활성화된 SIGNAL 조건 없음"
-        ]
+        texts = ["활성화된 SIGNAL 조건 없음"]
 
     texts.extend([
-
         f"검사 시간봉: {timeframe_text}",
-
         "활성 시간봉 중 하나라도 통과하면 SIGNAL 선정"
     ])
 
     condition_html = "".join(
-
         f"<span>{html.escape(text)}</span>"
-
         for text in texts
     )
 
@@ -6451,13 +5413,10 @@ def signal_section(reservation_states=None):
             <div class="heading-title">
 
                 <span class="heading-mark signal-mark"></span>
-
                 SIGNAL
 
                 <span class="heading-count">
-
                     {len(latest_signal_data)}
-
                 </span>
 
             </div>
@@ -6469,15 +5428,11 @@ def signal_section(reservation_states=None):
         </div>
 
         <div class="signal-condition">
-
             {condition_html}
-
         </div>
 
         <div class="signal-list">
-
             {body}
-
         </div>
 
     </section>
@@ -6485,31 +5440,27 @@ def signal_section(reservation_states=None):
 
 
 # =========================================================
-# TOP 영역
+# TOP 거래대금 영역
 # =========================================================
 
 def ranking_section(reservation_states=None):
     if latest_upbit_data:
 
         cards = "".join(
-
             coin_card(
-
                 row,
-
                 reservation_states=reservation_states
             )
-
             for row in latest_upbit_data
         )
 
     else:
 
-        cards = f"""
-            <div class="signal-empty">
-                현재 거래대금 TOP{TOP_N} 데이터 없음
-            </div>
-        """
+        cards = (
+            f'<div class="signal-empty">'
+            f'현재 거래대금 TOP{TOP_N} 데이터 없음'
+            f'</div>'
+        )
 
     return f"""
     <section class="ranking-panel">
@@ -6519,9 +5470,7 @@ def ranking_section(reservation_states=None):
             <div class="heading-title">
 
                 <span class="heading-mark reservation-mark"></span>
-
                 RANKING
-
                 <span>TOP {TOP_N}</span>
 
             </div>
@@ -6539,61 +5488,61 @@ def ranking_section(reservation_states=None):
 
 
 # =========================================================
-# 전체 대시보드 디자인 CSS
+# 컴팩트 대시보드 CSS
 # =========================================================
 
 CSS = """
 
 :root {
-    color-scheme: dark;
+    color-scheme:dark;
 
-    --bg: #080e17;
-    --panel: #131e2d;
-    --panel2: #182536;
-    --panel3: #0b1420;
+    --bg:#080e17;
+    --panel:#111c28;
+    --panel2:#182536;
+    --panel3:#0b1420;
 
-    --line: #29394b;
-    --line-soft: #213043;
+    --line:#29394b;
+    --line-soft:#213043;
 
-    --text: #edf2f7;
-    --muted: #94a3b8;
+    --text:#edf2f7;
+    --muted:#94a3b8;
 
-    --green: #35d6a0;
-    --red: #ff7485;
-    --yellow: #e8c56e;
-    --blue: #60a5fa;
+    --green:#35d6a0;
+    --red:#ff7485;
+    --yellow:#e8c56e;
+    --blue:#60a5fa;
 
-    --green-soft: rgba(53,214,160,.10);
-    --red-soft: rgba(255,116,133,.10);
+    --green-soft:rgba(53,214,160,.10);
+    --red-soft:rgba(255,116,133,.10);
 
-    --fs-main: 19px;
-    --fs-section: 14px;
-    --fs-coin: 17px;
-    --fs-value: 14px;
-    --fs-content: 12px;
-    --fs-small: 10px;
-    --fs-tiny: 9px;
+    --fs-main:15px;
+    --fs-section:12px;
+    --fs-coin:14px;
+    --fs-value:12px;
+    --fs-content:11px;
+    --fs-small:10px;
+    --fs-tiny:9px;
 }
 
 * {
-    box-sizing: border-box;
+    box-sizing:border-box;
 }
 
 html {
-    min-height: 100%;
-    background: var(--bg);
-    -webkit-text-size-adjust: 100%;
+    min-height:100%;
+    background:var(--bg);
+    -webkit-text-size-adjust:100%;
 }
 
 body {
-    width: 100%;
-    max-width: 1000px;
-    min-height: 100vh;
-    margin: 0 auto;
-    padding: 12px;
+    width:100%;
+    max-width:1000px;
+    min-height:100vh;
+    margin:0 auto;
+    padding:7px;
 
-    background: var(--bg);
-    color: var(--text);
+    background:var(--bg);
+    color:var(--text);
 
     font-family:
         -apple-system,
@@ -6603,36 +5552,36 @@ body {
         Arial,
         sans-serif;
 
-    font-size: var(--fs-content);
-    line-height: 1.45;
-    letter-spacing: -.2px;
+    font-size:var(--fs-content);
+    line-height:1.25;
+    letter-spacing:-.2px;
 }
 
 button {
-    font-family: inherit;
+    font-family:inherit;
 }
 
 section {
-    margin-bottom: 12px;
+    margin-bottom:6px;
 }
 
 .up {
-    color: var(--green) !important;
-    font-weight: 900;
+    color:var(--green)!important;
+    font-weight:900;
 }
 
 .down {
-    color: var(--red) !important;
-    font-weight: 900;
+    color:var(--red)!important;
+    font-weight:900;
 }
 
 .yellow {
-    color: var(--yellow) !important;
+    color:var(--yellow)!important;
 }
 
 .zero {
-    color: var(--muted);
-    font-weight: 700;
+    color:var(--muted);
+    font-weight:700;
 }
 
 
@@ -6641,109 +5590,102 @@ section {
    ====================================================== */
 
 .dashboard-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:6px;
 
-    margin-bottom: 14px;
-    padding: 10px 2px 14px;
+    margin-bottom:6px;
+    padding:4px 1px 6px;
 
-    border-bottom: 1px solid var(--line);
+    border-bottom:1px solid var(--line);
 }
 
 .dashboard-brand {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-width: 0;
+    display:flex;
+    align-items:center;
+    gap:5px;
+    min-width:0;
 }
 
 .dashboard-logo {
-    width: 42px;
-    height: 42px;
-    flex: 0 0 42px;
+    width:25px;
+    height:25px;
+    flex:0 0 25px;
 
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    display:flex;
+    align-items:center;
+    justify-content:center;
 
-    background: #11342c;
-    border: 1px solid #24674f;
-    border-radius: 12px;
+    background:#11342c;
+    color:var(--green);
+    border:1px solid #24674f;
+    border-radius:5px;
 
-    color: var(--green);
-    font-size: 24px;
-    font-weight: 1000;
+    font-size:15px;
+    font-weight:900;
 }
 
 .dashboard-title {
-    margin: 0;
+    margin:0;
+    color:#f1f5f9;
 
-    color: #f1f5f9;
-
-    font-size: var(--fs-main);
-    font-weight: 1000;
-
-    letter-spacing: -.7px;
-    line-height: 1.2;
+    font-size:var(--fs-main);
+    font-weight:900;
+    letter-spacing:-.5px;
+    line-height:1.1;
 }
 
 .dashboard-subtitle {
-    margin-top: 5px;
-
-    color: var(--muted);
-    font-size: var(--fs-small);
-    letter-spacing: .7px;
+    margin-top:3px;
+    color:var(--muted);
+    font-size:var(--fs-tiny);
 }
 
 .dashboard-status {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 4px;
-
-    flex: 0 0 auto;
+    display:flex;
+    flex-direction:column;
+    align-items:flex-end;
+    gap:2px;
+    flex:0 0 auto;
 }
 
 .server-status {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
+    display:inline-flex;
+    align-items:center;
+    gap:4px;
 
-    padding: 5px 8px;
+    padding:2px 5px;
 
-    border-radius: 6px;
-    background: #142e28;
-    border: 1px solid #245343;
+    color:var(--green);
+    background:#142e28;
+    border:1px solid #245343;
+    border-radius:3px;
 
-    color: var(--green);
-
-    font-size: var(--fs-small);
-    font-weight: 900;
+    font-size:8px;
+    font-weight:900;
 }
 
 .server-status.waiting {
-    color: var(--yellow);
-    background: #31291b;
-    border-color: #6a5734;
+    color:var(--yellow);
+    background:#31291b;
+    border-color:#6a5734;
 }
 
 .status-dot,
 .state-dot,
 .heading-mark {
-    display: inline-block;
+    display:inline-block;
+    width:5px;
+    height:5px;
 
-    width: 7px;
-    height: 7px;
-
-    background: currentColor;
-    border-radius: 50%;
+    background:currentColor;
+    border-radius:50%;
 }
 
 .dashboard-time {
-    color: var(--muted);
-    font-size: var(--fs-tiny);
+    color:var(--muted);
+    font-size:var(--fs-tiny);
 }
 
 
@@ -6752,97 +5694,84 @@ section {
    ====================================================== */
 
 .btc-panel {
-    padding: 14px;
+    padding:7px;
 
-    background: linear-gradient(
+    background:linear-gradient(
         135deg,
         #182738,
         #101a27
     );
 
-    border: 1px solid #304458;
-    border-radius: 13px;
-
-    overflow: hidden;
+    border:1px solid #304458;
+    border-radius:6px;
+    overflow:hidden;
 }
 
 .btc-top,
 .btc-main {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:5px;
 }
 
 .btc-top {
-    margin-bottom: 15px;
+    margin-bottom:4px;
 }
 
 .btc-label {
-    display: flex;
-    align-items: center;
-    gap: 9px;
+    display:flex;
+    align-items:center;
+    gap:5px;
 
-    color: var(--text);
-    font-size: 16px;
-    font-weight: 900;
+    color:var(--text);
+    font-size:var(--fs-section);
+    font-weight:900;
 }
 
 .btc-logo {
-    width: 37px;
-    height: 37px;
+    width:22px;
+    height:22px;
 
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    display:flex;
+    align-items:center;
+    justify-content:center;
 
-    background: #f5a623;
-    border-radius: 50%;
+    color:#fff;
+    background:#f5a623;
+    border-radius:50%;
 
-    color: white;
-    font-size: 25px;
-    font-weight: 900;
-}
-
-.btc-subtitle {
-    color: var(--muted);
-    font-size: 9px;
-    font-weight: 700;
-    letter-spacing: .8px;
+    font-size:16px;
+    font-weight:900;
 }
 
 .market-tag {
-    padding: 3px 7px;
-
-    background: #26384b;
-    color: #b8c7d8;
-
-    border-radius: 5px;
-
-    font-size: 10px;
-    font-weight: 900;
+    padding:2px 4px;
+    background:#26384b;
+    color:#b8c7d8;
+    border-radius:3px;
+    font-size:8px;
+    font-weight:900;
 }
 
 .btc-price {
-    color: #f1f5f9;
+    color:#f1f5f9;
 
-    font-size: 30px;
-    font-weight: 1000;
-
-    letter-spacing: -.8px;
-    font-variant-numeric: tabular-nums;
+    font-size:23px;
+    font-weight:900;
+    letter-spacing:-.6px;
+    font-variant-numeric:tabular-nums;
 }
 
 .btc-change {
-    font-size: 17px;
-    font-weight: 900;
+    font-size:13px;
+    font-weight:900;
 }
 
 .btc-candle-section {
-    margin-top: 12px;
-    padding-top: 11px;
-
-    border-top: 1px solid var(--line);
+    margin-top:6px;
+    padding-top:5px;
+    border-top:1px solid var(--line);
 }
 
 
@@ -6851,299 +5780,187 @@ section {
    ====================================================== */
 
 .auto-buy-panel {
-    position: relative;
-
-    padding: 14px;
-
-    background: var(--panel);
-
-    border: 1px solid var(--line);
-    border-radius: 13px;
-
-    overflow: hidden;
+    padding:7px;
+    background:var(--panel);
+    border:1px solid var(--line);
+    border-radius:6px;
+    overflow:hidden;
 }
 
 .auto-panel-active {
-    border-color: #28765b;
+    border-color:#28765b;
 
-    background: linear-gradient(
+    background:linear-gradient(
         145deg,
         #132b29,
-        #131e2d 60%
+        #131e2d 65%
     );
 }
 
 .auto-panel-inactive {
-    border-color: #394451;
+    border-color:#394451;
 }
 
 .auto-buy-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-
-    margin-bottom: 14px;
-}
-
-.auto-buy-identity {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-}
-
-.auto-icon {
-    width: 36px;
-    height: 36px;
-
-    display: flex;
-    align-items: center;
-    justify-content: center;
-
-    background: #233748;
-    border: 1px solid #3b5269;
-    border-radius: 10px;
-
-    color: #bfdbfe;
-    font-size: 19px;
-    font-weight: 1000;
-}
-
-.auto-panel-active .auto-icon {
-    color: var(--green);
-    background: #173e32;
-    border-color: #2a765b;
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:5px;
+    margin-bottom:5px;
 }
 
 .auto-buy-title {
-    color: #f1f5f9;
+    display:flex;
+    align-items:center;
+    gap:5px;
 
-    font-size: 17px;
-    font-weight: 1000;
+    color:#f1f5f9;
+    font-size:var(--fs-section);
+    font-weight:900;
 }
 
-.auto-buy-subtitle {
-    margin-top: 3px;
-
-    color: var(--muted);
-
-    font-size: 9px;
-    font-weight: 800;
-    letter-spacing: 1px;
+.auto-timeframe {
+    color:var(--muted);
+    font-size:var(--fs-tiny);
+    font-weight:700;
 }
 
 .auto-state {
-    min-width: 72px;
-    min-height: 34px;
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    gap:4px;
 
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 7px;
+    min-width:45px;
+    min-height:20px;
+    padding:2px 6px;
 
-    padding: 5px 12px;
+    border-radius:4px;
 
-    border-radius: 8px;
-
-    font-size: 14px;
-    font-weight: 1000;
+    font-size:10px;
+    font-weight:900;
 }
 
 .auto-on {
-    color: #66edb8;
-    background: #174a39;
-    border: 1px solid #35d6a0;
-}
-
-.auto-on .state-dot {
-    box-shadow: 0 0 8px #35d6a0;
+    color:#66edb8;
+    background:#174a39;
+    border:1px solid #35d6a0;
 }
 
 .auto-off {
-    color: #ff8794;
-    background: #382630;
-    border: 1px solid #744553;
+    color:#ff8794;
+    background:#382630;
+    border:1px solid #744553;
 }
 
 .auto-buy-grid {
-    display: grid;
-    grid-template-columns: repeat(3,minmax(0,1fr));
-
-    gap: 7px;
+    display:grid;
+    grid-template-columns:repeat(3,minmax(0,1fr));
+    gap:4px;
 }
 
 .auto-stat {
-    min-width: 0;
-    min-height: 78px;
+    min-width:0;
+    min-height:42px;
 
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
 
-    gap: 4px;
+    gap:3px;
+    padding:3px;
 
-    padding: 8px 3px;
-
-    background: var(--panel3);
-    border: 1px solid var(--line);
-    border-radius: 8px;
+    background:var(--panel3);
+    border:1px solid var(--line);
+    border-radius:4px;
 }
 
 .auto-stat > span {
-    color: var(--muted);
-
-    font-size: var(--fs-small);
-    font-weight: 700;
+    color:var(--muted);
+    font-size:var(--fs-tiny);
+    font-weight:700;
 }
 
 .auto-stat strong {
-    font-size: 23px;
-    font-weight: 1000;
-    line-height: 1.2;
-}
-
-.auto-stat small {
-    color: #73859a;
-    font-size: 9px;
-}
-
-.auto-buy-meta {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-
-    gap: 5px 10px;
-    padding: 12px 2px;
-
-    color: var(--muted);
-    font-size: var(--fs-small);
-}
-
-.auto-buy-meta strong {
-    margin-left: 3px;
-    color: var(--text);
-    font-weight: 900;
+    font-size:15px;
+    font-weight:900;
+    line-height:1.1;
 }
 
 .auto-buy-buttons {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-
-    gap: 8px;
+    display:grid;
+    grid-template-columns:1fr 1fr;
+    gap:4px;
+    margin-top:5px;
 }
 
 .auto-control {
-    min-height: 47px;
-    padding: 7px 4px;
+    min-height:32px;
+    padding:3px;
 
-    appearance: none;
-    -webkit-appearance: none;
+    appearance:none;
+    -webkit-appearance:none;
 
-    border-radius: 8px;
+    color:white;
+    border-radius:4px;
 
-    color: white;
+    font-size:11px;
+    font-weight:900;
 
-    font-size: 13px;
-    font-weight: 900;
-
-    cursor: pointer;
-    touch-action: manipulation;
+    cursor:pointer;
+    touch-action:manipulation;
 }
 
 .auto-enable {
-    background: #168653;
-    border: 1px solid #35d6a0;
+    background:#168653;
+    border:1px solid #35d6a0;
 }
 
 .auto-disable {
-    background: #a83242;
-    border: 1px solid #ff7485;
+    background:#a83242;
+    border:1px solid #ff7485;
 }
 
 .auto-control:disabled {
-    color: #8392a5;
-    background: #263344;
-    border: 1px solid #3b4c5e;
-
-    cursor: default;
+    color:#8392a5;
+    background:#263344;
+    border:1px solid #3b4c5e;
+    cursor:default;
 }
 
 .auto-panel-active .auto-enable:disabled {
-    color: #52ddb0;
-    background: #143a31;
-    border-color: #2e7059;
+    color:#52ddb0;
+    background:#143a31;
+    border-color:#2e7059;
 }
 
 .auto-panel-inactive .auto-disable:disabled {
-    color: #f38b99;
-    background: #352630;
-    border-color: #694451;
+    color:#f38b99;
+    background:#352630;
+    border-color:#694451;
 }
 
 .auto-control:active:not(:disabled) {
-    filter: brightness(1.2);
+    filter:brightness(1.2);
 }
 
 .auto-buy-description {
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    flex-wrap:wrap;
 
-    gap: 6px;
+    gap:3px 6px;
+    margin-top:4px;
 
-    margin-top: 12px;
-
-    color: var(--muted);
-
-    font-size: var(--fs-small);
-    font-weight: 800;
+    color:var(--muted);
+    font-size:var(--fs-tiny);
+    font-weight:700;
 }
 
-.auto-description-dot {
-    width: 5px;
-    height: 5px;
-
-    border-radius: 50%;
-    background: #778596;
-}
-
-.auto-panel-active .auto-description-dot {
-    background: var(--green);
-}
-
-.auto-panel-active .auto-buy-description {
-    color: var(--green);
-}
-
-.auto-buy-flow {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-wrap: wrap;
-
-    gap: 6px;
-
-    margin-top: 10px;
-    padding: 9px 3px;
-
-    border-top: 1px solid var(--line);
-
-    color: #9aabbd;
-
-    font-size: var(--fs-tiny);
-    font-weight: 800;
-}
-
-.auto-buy-flow span {
-    padding: 3px 6px;
-
-    background: #202e3e;
-    border-radius: 4px;
-}
-
-.auto-buy-flow b {
-    color: #66798d;
+.auto-panel-active .auto-buy-description > span:first-child {
+    color:var(--green);
 }
 
 
@@ -7155,88 +5972,85 @@ section {
 .reservation-panel,
 .coin-card,
 .ranking-panel {
-    overflow: hidden;
-
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 12px;
+    overflow:hidden;
+    background:var(--panel);
+    border:1px solid var(--line);
+    border-radius:6px;
 }
 
 .panel-heading {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
 
-    gap: 8px;
+    gap:5px;
 
-    min-height: 46px;
-    padding: 9px 12px;
+    min-height:29px;
+    padding:4px 6px;
 
-    background: var(--panel2);
-    border-bottom: 1px solid var(--line);
+    background:var(--panel2);
+    border-bottom:1px solid var(--line);
 }
 
 .heading-title {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
+    display:flex;
+    align-items:center;
+    flex-wrap:wrap;
 
-    gap: 6px;
+    gap:4px;
 
-    font-size: var(--fs-section);
-    font-weight: 1000;
+    font-size:var(--fs-section);
+    font-weight:900;
 }
 
 .heading-mark {
-    color: var(--green);
-    flex: 0 0 7px;
+    color:var(--green);
+    flex:0 0 5px;
 }
 
 .signal-mark {
-    box-shadow: 0 0 7px rgba(53,214,160,.5);
+    box-shadow:0 0 5px rgba(53,214,160,.5);
 }
 
 .reservation-mark {
-    color: var(--yellow);
+    color:var(--yellow);
 }
 
 .market-buy-history-mark {
-    color: var(--green);
+    color:var(--green);
 }
 
 .heading-count {
-    min-width: 20px;
-    padding: 3px 6px;
+    min-width:16px;
+    padding:2px 4px;
 
-    color: var(--green);
-    background: var(--green-soft);
+    color:var(--green);
+    background:var(--green-soft);
+    border-radius:3px;
 
-    border-radius: 4px;
+    font-size:var(--fs-tiny);
+    font-weight:900;
 
-    font-size: var(--fs-tiny);
-    font-weight: 900;
-
-    text-align: center;
-    white-space: nowrap;
+    text-align:center;
+    white-space:nowrap;
 }
 
 .reservation-count {
-    color: var(--yellow);
-    background: rgba(232,197,110,.12);
+    color:var(--yellow);
+    background:rgba(232,197,110,.12);
 }
 
 .auto-count {
-    color: #81d6f2;
-    background: rgba(96,165,250,.15);
+    color:#81d6f2;
+    background:rgba(96,165,250,.15);
 }
 
 .update-time {
-    flex: 0 0 auto;
+    flex:0 0 auto;
+    color:var(--muted);
 
-    color: var(--muted);
-
-    font-size: var(--fs-tiny);
-    white-space: nowrap;
+    font-size:var(--fs-tiny);
+    white-space:nowrap;
 }
 
 
@@ -7247,269 +6061,235 @@ section {
 .btc-volume-grid,
 .signal-volume-grid,
 .volume-summary {
-    display: grid;
-    grid-template-columns: repeat(3,minmax(0,1fr));
+    display:grid;
+    grid-template-columns:repeat(3,minmax(0,1fr));
 
-    width: 100%;
-
-    background: var(--panel3);
+    width:100%;
+    background:var(--panel3);
 }
 
 .btc-volume-grid {
-    gap: 1px;
-
-    margin-top: 12px;
-
-    border: 1px solid var(--line);
-    border-radius: 8px;
-
-    overflow: hidden;
+    margin-top:5px;
+    border:1px solid var(--line);
+    border-radius:4px;
+    overflow:hidden;
 }
 
 .signal-volume-grid,
 .volume-summary {
-    border-top: 1px solid var(--line-soft);
-    border-bottom: 1px solid var(--line-soft);
+    border-top:1px solid var(--line-soft);
+    border-bottom:1px solid var(--line-soft);
 }
 
 .btc-volume-grid > div,
 .signal-volume-grid > div,
 .volume-summary > div {
-    min-width: 0;
-    min-height: 55px;
+    min-width:0;
+    min-height:34px;
 
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
 
-    gap: 5px;
-
-    padding: 7px 3px;
-
-    text-align: center;
+    gap:3px;
+    padding:3px 2px;
+    text-align:center;
 }
 
 .btc-volume-grid > div + div,
 .signal-volume-grid > div + div,
 .volume-summary > div + div {
-    border-left: 1px solid var(--line);
+    border-left:1px solid var(--line);
 }
 
 .btc-volume-grid span,
 .signal-volume-grid span,
 .volume-summary span {
-    color: var(--muted);
-
-    font-size: var(--fs-tiny);
-    font-weight: 700;
+    color:var(--muted);
+    font-size:var(--fs-tiny);
+    font-weight:700;
 }
 
 .btc-volume-grid strong,
 .signal-volume-grid strong,
 .volume-summary strong {
-    color: var(--text);
-
-    font-size: var(--fs-value);
-    font-weight: 900;
-
-    white-space: nowrap;
+    color:var(--text);
+    font-size:var(--fs-value);
+    font-weight:900;
+    white-space:nowrap;
 }
 
 .btc-volume-grid strong {
-    color: var(--yellow);
+    color:var(--yellow);
 }
 
 
 /* ======================================================
-   SIGNAL 및 코인 정보
+   SIGNAL / 코인 정보
    ====================================================== */
 
 .signal-condition {
-    display: flex;
-    align-items: center;
+    display:flex;
+    align-items:center;
 
-    gap: 7px;
+    gap:4px;
+    padding:4px 5px;
 
-    padding: 9px 10px;
+    overflow-x:auto;
+    background:#101a27;
+    border-bottom:1px solid var(--line);
 
-    overflow-x: auto;
-
-    background: #101a27;
-    border-bottom: 1px solid var(--line);
-
-    scrollbar-width: none;
-    white-space: nowrap;
+    scrollbar-width:none;
+    white-space:nowrap;
 }
 
 .signal-condition::-webkit-scrollbar {
-    display: none;
+    display:none;
 }
 
 .signal-condition span {
-    flex: 0 0 auto;
+    flex:0 0 auto;
+    padding:2px 4px;
 
-    padding: 3px 7px;
+    color:#a9bacc;
+    background:#1c2a39;
 
-    color: #a9bacc;
-    background: #1c2a39;
+    border:1px solid #2b3c50;
+    border-radius:3px;
 
-    border: 1px solid #2b3c50;
-    border-radius: 5px;
-
-    font-size: var(--fs-tiny);
-    font-weight: 700;
+    font-size:var(--fs-tiny);
+    font-weight:700;
 }
 
 .signal-list {
-    width: 100%;
-    padding: 8px;
+    width:100%;
+    padding:3px;
 }
 
 .signal-card {
-    overflow: hidden;
+    margin-bottom:4px;
 
-    margin-bottom: 9px;
-
-    background: var(--panel);
-    border: 1px solid #344557;
-    border-radius: 9px;
+    overflow:hidden;
+    background:var(--panel);
+    border:1px solid #344557;
+    border-radius:5px;
 }
 
 .signal-card:last-child {
-    margin-bottom: 0;
+    margin-bottom:0;
 }
 
 .signal-card-top,
 .coin-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
 
-    gap: 8px;
+    gap:5px;
+    min-height:34px;
+    padding:5px 6px;
 
-    min-height: 55px;
-    padding: 11px 10px;
-
-    background: var(--panel2);
+    background:var(--panel2);
 }
 
 .signal-identity,
 .coin-title {
-    display: flex;
-    align-items: flex-start;
+    display:flex;
+    align-items:center;
 
-    gap: 9px;
-
-    min-width: 0;
+    gap:5px;
+    min-width:0;
+    width:100%;
 }
 
 .signal-rank,
 .rank {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
 
-    min-width: 32px;
-    min-height: 27px;
+    min-width:24px;
+    min-height:20px;
+    padding:2px 4px;
 
-    padding: 4px 6px;
+    color:var(--yellow);
+    background:#302c25;
+    border:1px solid #544a33;
+    border-radius:3px;
 
-    color: var(--yellow);
-    background: #302c25;
-
-    border: 1px solid #544a33;
-    border-radius: 6px;
-
-    font-size: var(--fs-small);
-    font-weight: 1000;
+    font-size:var(--fs-small);
+    font-weight:900;
 }
 
 .coin-name-block {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
+    display:flex;
+    align-items:center;
+    flex-wrap:wrap;
 
-    min-width: 0;
-
-    gap: 4px;
+    gap:3px 8px;
+    min-width:0;
 }
 
 .signal-coin-name,
 .coin-title b {
-    color: #f1f5f9;
-
-    font-size: var(--fs-coin);
-    font-weight: 1000;
-
-    line-height: 1.2;
+    color:#f1f5f9;
+    font-size:var(--fs-coin);
+    font-weight:900;
+    line-height:1.2;
 }
 
 .coin-subline {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
+    display:flex;
+    align-items:center;
+    flex-wrap:wrap;
 
-    gap: 7px;
+    gap:3px 6px;
 
-    color: #a8b6c7;
-
-    font-size: var(--fs-small);
-    font-weight: 700;
+    color:#a8b6c7;
+    font-size:var(--fs-tiny);
+    font-weight:700;
 }
 
 .coin-sub-price,
 .coin-sub-change,
 .coin-sub-status {
-    display: inline-flex;
-    align-items: center;
-    flex-wrap: wrap;
-
-    gap: 4px;
+    display:inline-flex;
+    align-items:center;
+    flex-wrap:wrap;
+    gap:3px;
 }
 
 .coin-sub-price strong,
 .coin-sub-change strong {
-    color: var(--text);
-
-    font-size: 14px;
-    font-weight: 1000;
+    color:var(--text);
+    font-size:12px;
+    font-weight:900;
 }
 
 .coin-sub-change .up,
 .coin-sub-change .down,
 .coin-sub-change .zero {
-    font-size: 14px;
+    font-size:12px;
 }
 
 .coin-card {
-    margin: 8px;
+    margin:4px;
 }
 
 .signal-empty {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
+    min-height:42px;
 
-    min-height: 100px;
-    gap: 5px;
+    display:flex;
+    align-items:center;
+    justify-content:center;
 
-    padding: 15px 8px;
+    padding:6px;
 
-    text-align: center;
+    color:#93a4b6;
+    font-size:var(--fs-content);
 
-    color: #93a4b6;
-    font-size: var(--fs-content);
-}
-
-.empty-icon {
-    color: #52687e;
-    font-size: 25px;
-}
-
-.signal-empty strong {
-    color: #c2cfdd;
+    text-align:center;
 }
 
 
@@ -7519,29 +6299,28 @@ section {
 
 .market-status-badge,
 .four-hour-pass-badge {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
 
-    padding: 4px 6px;
+    padding:2px 4px;
+    border-radius:3px;
 
-    border-radius: 5px;
-
-    font-size: var(--fs-tiny);
-    font-weight: 1000;
-    white-space: nowrap;
+    font-size:var(--fs-tiny);
+    font-weight:900;
+    white-space:nowrap;
 }
 
 .market-status-warning {
-    color: white;
-    background: #b82f45;
-    border: 1px solid #ff7485;
+    color:white;
+    background:#b82f45;
+    border:1px solid #ff7485;
 }
 
 .market-status-caution {
-    color: #17130a;
-    background: var(--yellow);
-    border: 1px solid #ffdf8a;
+    color:#17130a;
+    background:var(--yellow);
+    border:1px solid #ffdf8a;
 }
 
 
@@ -7550,32 +6329,37 @@ section {
    ====================================================== */
 
 .timeframe-analysis {
-    border-bottom: 1px solid var(--line);
+    border-bottom:1px solid var(--line);
 }
 
 .timeframe-analysis:last-child {
-    border-bottom: 0;
+    border-bottom:0;
 }
 
 .timeframe-analysis-heading {
-    min-height: 38px;
+    min-height:25px;
 
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
+    display:flex;
+    align-items:center;
+    flex-wrap:wrap;
 
-    gap: 7px;
+    gap:4px;
+    padding:3px 5px;
 
-    padding: 7px 10px;
-
-    background: #172332;
+    background:#172332;
 }
 
 .timeframe-analysis-heading strong {
-    color: var(--text);
+    color:var(--text);
+    font-size:var(--fs-small);
+    font-weight:900;
+}
 
-    font-size: var(--fs-content);
-    font-weight: 900;
+.candle-heading-meta {
+    margin-left:auto;
+    color:var(--muted);
+    font-size:var(--fs-tiny);
+    white-space:nowrap;
 }
 
 
@@ -7588,51 +6372,48 @@ section {
 .timeframe-pass,
 .timeframe-fail,
 .four-hour-pass-badge {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
 
-    padding: 3px 6px;
+    padding:2px 4px;
+    border-radius:3px;
 
-    border-radius: 4px;
+    font-size:var(--fs-tiny);
+    font-weight:900;
 
-    font-size: var(--fs-tiny);
-    font-weight: 900;
-
-    line-height: 1.2;
-    white-space: nowrap;
+    line-height:1.1;
+    white-space:nowrap;
 }
 
 .ema-bullish-badge,
 .candle-alignment-bullish,
 .timeframe-pass,
 .four-hour-pass-badge {
-    color: var(--green);
-    background: rgba(53,214,160,.12);
-    border: 1px solid rgba(53,214,160,.4);
+    color:var(--green);
+    background:rgba(53,214,160,.12);
+    border:1px solid rgba(53,214,160,.4);
 }
 
 .ema-bearish-badge,
 .candle-alignment-bearish {
-    color: var(--red);
-    background: rgba(255,116,133,.12);
-    border: 1px solid rgba(255,116,133,.4);
+    color:var(--red);
+    background:rgba(255,116,133,.12);
+    border:1px solid rgba(255,116,133,.4);
 }
 
 .timeframe-fail {
-    color: #94a3b8;
-    background: rgba(148,163,184,.10);
-    border: 1px solid rgba(148,163,184,.25);
+    color:#94a3b8;
+    background:rgba(148,163,184,.10);
+    border:1px solid rgba(148,163,184,.25);
 }
 
 .candle-alignment-count {
-    max-width: 100%;
-
-    margin-top: 2px;
-    padding: 2px 3px;
-
-    font-size: 8px;
-    border-radius: 3px;
+    max-width:100%;
+    margin-top:1px;
+    padding:1px 2px;
+    border-radius:2px;
+    font-size:7px;
 }
 
 
@@ -7641,197 +6422,182 @@ section {
    ====================================================== */
 
 .three-candle-section {
-    padding: 10px 8px;
-
-    background: var(--panel3);
+    padding:5px 4px;
+    background:var(--panel3);
 }
 
 .three-candle-heading,
 .btc-candle-heading {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
+    display:flex;
+    align-items:center;
+    flex-wrap:wrap;
 
-    gap: 5px;
+    gap:4px;
+    margin-bottom:4px;
 
-    margin-bottom: 8px;
-
-    color: #9aabbd;
-
-    font-size: var(--fs-small);
-    font-weight: 800;
+    color:#a9bacc;
+    font-size:var(--fs-small);
+    font-weight:800;
 }
 
 .three-candle-list {
-    display: grid;
-
-    width: 100%;
-    gap: 5px;
+    display:grid;
+    width:100%;
+    gap:3px;
 }
 
 .three-candle-item {
-    min-width: 0;
+    min-width:0;
+    height:108px;
 
-    height: 135px;
-
-    display: grid;
+    display:grid;
 
     grid-template-rows:
-        35px
+        29px
         minmax(0,1fr)
-        18px
-        19px
-        16px;
+        13px
+        14px
+        12px;
 
-    row-gap: 3px;
+    row-gap:2px;
 
-    align-items: stretch;
+    align-items:stretch;
 
-    padding: 5px 2px;
+    padding:3px 1px;
 
-    background: #142131;
-    border: 1px solid #304052;
-
-    border-radius: 6px;
-
-    overflow: hidden;
+    background:#142131;
+    border:1px solid #304052;
+    border-radius:4px;
+    overflow:hidden;
 }
 
 .three-candle-label {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
 
-    min-width: 0;
-    min-height: 0;
+    min-width:0;
+    min-height:0;
+    width:100%;
 
-    width: 100%;
-
-    text-align: center;
-
-    line-height: 1.2;
-    white-space: nowrap;
-    overflow: hidden;
+    text-align:center;
+    line-height:1.05;
+    white-space:nowrap;
+    overflow:hidden;
 }
 
 .candle-date {
-    color: #cbd5e1;
-    font-size: var(--fs-tiny);
-    font-weight: 800;
+    color:#cbd5e1;
+    font-size:8px;
+    font-weight:800;
 }
 
 .candle-time {
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    display:flex;
+    align-items:center;
+    justify-content:center;
 
-    gap: 2px;
+    gap:2px;
+    margin-top:1px;
 
-    margin-top: 2px;
+    color:#91a4b8;
 
-    color: #91a4b8;
-
-    font-size: var(--fs-tiny);
-    font-weight: 700;
+    font-size:8px;
+    font-weight:700;
 }
 
 .candle-live {
-    color: var(--yellow);
-
-    font-size: 7px;
-    font-weight: 900;
+    color:var(--yellow);
+    font-size:6px;
+    font-weight:900;
 }
 
 .three-candle-pattern,
 .three-candle-change,
 .three-candle-rsi,
 .three-candle-volume {
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    display:flex;
+    align-items:center;
+    justify-content:center;
 
-    width: 100%;
-    min-width: 0;
-    min-height: 0;
+    width:100%;
+    min-width:0;
+    min-height:0;
 
-    overflow: hidden;
+    overflow:hidden;
 }
 
 .pattern-box,
 .candle-display-row,
 .candle-pattern-visual {
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    display:flex;
+    align-items:center;
+    justify-content:center;
 }
 
 .pattern-box {
-    flex: 1 1 auto;
-    min-width: 0;
+    flex:1 1 auto;
+    min-width:0;
 }
 
 .candle-display-row {
-    width: 100%;
-    height: 100%;
+    width:100%;
+    height:100%;
 }
 
 .candle-pattern-visual {
-    position: relative;
+    position:relative;
 
-    width: 36px;
-    min-width: 36px;
+    width:30px;
+    min-width:30px;
+    height:28px;
 
-    height: 28px;
+    transform:scale(.8);
 }
 
 .mini-candle {
-    position: relative;
+    position:relative;
+    display:block;
 
-    display: block;
-
-    width: 12px;
-    height: 27px;
+    width:10px;
+    height:27px;
 }
 
 .mini-candle .wick {
-    position: absolute;
+    position:absolute;
+    top:0;
+    left:50%;
 
-    top: 0;
-    left: 50%;
+    width:1px;
+    height:27px;
 
-    width: 1px;
-    height: 27px;
-
-    transform: translateX(-50%);
-
-    background: #aab6c1;
-    z-index: 1;
+    transform:translateX(-50%);
+    background:#aab6c1;
+    z-index:1;
 }
 
 .mini-candle .body {
-    position: absolute;
+    position:absolute;
+    left:1px;
 
-    left: 1px;
+    width:8px;
+    min-height:1px;
+    z-index:2;
 
-    width: 10px;
-    min-height: 1px;
-
-    z-index: 2;
-
-    border-radius: 1px;
+    border-radius:1px;
 }
 
 .mini-candle.bullish .body {
-    background: var(--green);
+    background:var(--green);
 }
 
 .mini-candle.bearish .body {
-    background: var(--red);
+    background:var(--red);
 }
 
 .mini-candle.neutral .body {
-    background: #aab6c1;
+    background:#aab6c1;
 }
 
 
@@ -7841,98 +6607,94 @@ section {
 
 .candle-change,
 .candle-trade-value {
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    display:flex;
+    align-items:center;
+    justify-content:center;
 
-    width: 100%;
+    width:100%;
 
-    line-height: 1;
-
-    font-weight: 900;
-    white-space: nowrap;
-
-    overflow: hidden;
+    font-weight:900;
+    line-height:1;
+    white-space:nowrap;
+    overflow:hidden;
 }
 
 .candle-change {
-    height: 18px;
-    font-size: 10px;
+    height:13px;
+    font-size:9px;
 }
 
 .candle-trade-value {
-    height: 16px;
-
-    color: var(--yellow);
-    font-size: 9px;
+    height:12px;
+    color:var(--yellow);
+    font-size:8px;
 }
 
 .candle-change-up {
-    color: var(--green);
+    color:var(--green);
 }
 
 .candle-change-down {
-    color: var(--red);
+    color:var(--red);
 }
 
 .candle-change-zero {
-    color: #aab9c6;
+    color:#aab9c6;
 }
 
 .candle-change-none {
-    color: #71808c;
+    color:#71808c;
 }
 
 
 /* ======================================================
-   RSI 표시
+   RSI
    ====================================================== */
 
 .rsi-value {
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    display:flex;
+    align-items:center;
+    justify-content:center;
 
-    width: 100%;
-    height: 19px;
+    width:100%;
+    height:14px;
 
-    padding: 1px 2px;
+    padding:1px;
 
-    background: #1b2935;
-    border: 1px solid #344451;
-    border-radius: 4px;
+    color:#aab9c6;
+    background:#1b2935;
+    border:1px solid #344451;
+    border-radius:3px;
 
-    color: #aab9c6;
+    font-size:8px;
+    font-weight:800;
 
-    font-size: 9px;
-    font-weight: 800;
-
-    line-height: 1;
-    white-space: nowrap;
+    line-height:1;
+    white-space:nowrap;
 }
 
 .rsi-value.rsi-low {
-    color: var(--red);
-    background: rgba(255,116,133,.14);
-    border-color: #a75365;
+    color:var(--red);
+    background:rgba(255,116,133,.14);
+    border-color:#a75365;
 }
 
 .rsi-value.rsi-middle {
-    color: var(--green);
-    background: rgba(53,214,160,.14);
-    border-color: #297b60;
+    color:var(--green);
+    background:rgba(53,214,160,.14);
+    border-color:#297b60;
 }
 
 .rsi-value.rsi-high {
-    color: var(--yellow);
-    background: rgba(232,197,110,.14);
-    border-color: #8f7849;
+    color:var(--yellow);
+    background:rgba(232,197,110,.14);
+    border-color:#8f7849;
 }
 
 .rsi-value.rsi-unavailable {
-    color: #71808c;
-    background: #141e27;
-    border-color: #26343f;
+    color:#71808c;
+    background:#141e27;
+    border-color:#26343f;
 }
 
 
@@ -7941,31 +6703,31 @@ section {
    ====================================================== */
 
 .three-candle-item.ema-golden-cross-card {
-    background: #174c3b;
-    border: 1px solid var(--green);
+    background:#174c3b;
+    border:1px solid var(--green);
 
     box-shadow:
         inset 0 0 0 1px rgba(53,214,160,.15),
-        0 0 7px rgba(53,214,160,.16);
+        0 0 5px rgba(53,214,160,.16);
 }
 
 .ema-golden-cross-card .candle-date,
 .ema-golden-cross-card .candle-time {
-    color: #78f2bf;
+    color:#78f2bf;
 }
 
 .three-candle-item.ema-death-cross-card {
-    background: #4b2633;
-    border: 1px solid var(--red);
+    background:#4b2633;
+    border:1px solid var(--red);
 
     box-shadow:
         inset 0 0 0 1px rgba(255,116,133,.15),
-        0 0 7px rgba(255,116,133,.16);
+        0 0 5px rgba(255,116,133,.16);
 }
 
 .ema-death-cross-card .candle-date,
 .ema-death-cross-card .candle-time {
-    color: #ff9aab;
+    color:#ff9aab;
 }
 
 
@@ -7974,47 +6736,45 @@ section {
    ====================================================== */
 
 .three-candle-item.rsi-bullish-breakout-card {
-    background: rgba(255,215,0,.30);
-    border: 1px solid #ffd700;
+    background:rgba(255,215,0,.30);
+    border:1px solid #ffd700;
 
     box-shadow:
         inset 0 0 0 1px rgba(255,215,0,.35),
-        0 0 8px rgba(255,215,0,.35);
+        0 0 5px rgba(255,215,0,.35);
 }
 
 .rsi-bullish-breakout-card .candle-date,
 .rsi-bullish-breakout-card .candle-time {
-    color: #ffe45c;
+    color:#ffe45c;
 }
 
 .rsi-bullish-breakout-card .rsi-value {
-    color: #17130a;
-    background: #ffd700;
-    border-color: #ffe45c;
-
-    font-weight: 1000;
+    color:#17130a;
+    background:#ffd700;
+    border-color:#ffe45c;
+    font-weight:900;
 }
 
 .three-candle-item.rsi-bearish-breakout-card {
-    background: rgba(255,45,65,.30);
-    border: 1px solid #ff4055;
+    background:rgba(255,45,65,.30);
+    border:1px solid #ff4055;
 
     box-shadow:
         inset 0 0 0 1px rgba(255,45,65,.35),
-        0 0 8px rgba(255,45,65,.35);
+        0 0 5px rgba(255,45,65,.35);
 }
 
 .rsi-bearish-breakout-card .candle-date,
 .rsi-bearish-breakout-card .candle-time {
-    color: #ff6575;
+    color:#ff6575;
 }
 
 .rsi-bearish-breakout-card .rsi-value {
-    color: white;
-    background: #c92d43;
-    border-color: #ff6575;
-
-    font-weight: 1000;
+    color:white;
+    background:#c92d43;
+    border-color:#ff6575;
+    font-weight:900;
 }
 
 
@@ -8023,197 +6783,185 @@ section {
    ====================================================== */
 
 .signal-checklist {
-    padding: 9px 10px;
+    padding:5px;
 
-    background: #101b28;
-
-    border-top: 1px solid var(--line);
-    border-bottom: 1px solid var(--line);
+    background:#101b28;
+    border-top:1px solid var(--line);
+    border-bottom:1px solid var(--line);
 }
 
 .checklist-heading {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
 
-    gap: 6px;
+    gap:4px;
+    margin-bottom:4px;
 
-    margin-bottom: 8px;
-
-    color: #b7c5d0;
-
-    font-size: var(--fs-small);
-    font-weight: 900;
+    color:#b7c5d0;
+    font-size:var(--fs-small);
+    font-weight:900;
 }
 
 .checklist-grid {
-    display: grid;
-    grid-template-columns: repeat(2,minmax(0,1fr));
-
-    gap: 6px;
+    display:grid;
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:3px;
 }
 
 .checklist-item {
-    display: flex;
-    align-items: center;
+    display:flex;
+    align-items:center;
 
-    min-width: 0;
-    min-height: 29px;
+    min-width:0;
+    min-height:22px;
 
-    gap: 6px;
+    gap:4px;
+    padding:3px 4px;
 
-    padding: 5px 6px;
-
-    background: var(--panel2);
-    border: 1px solid var(--line);
-    border-radius: 5px;
+    background:var(--panel2);
+    border:1px solid var(--line);
+    border-radius:3px;
 }
 
 .checklist-symbol {
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    display:flex;
+    align-items:center;
+    justify-content:center;
 
-    width: 18px;
-    min-width: 18px;
-    height: 18px;
+    width:15px;
+    min-width:15px;
+    height:15px;
 
-    border-radius: 4px;
+    border-radius:3px;
 
-    font-size: 12px;
-    font-weight: 1000;
+    font-size:10px;
+    font-weight:900;
 }
 
 .checklist-label {
-    flex: 1;
-    min-width: 0;
+    flex:1;
+    min-width:0;
 
-    color: #bdc9d3;
+    color:#bdc9d3;
+    font-size:var(--fs-tiny);
+    font-weight:700;
 
-    font-size: var(--fs-tiny);
-    font-weight: 700;
-
-    overflow-wrap: anywhere;
+    overflow-wrap:anywhere;
 }
 
 .checklist-status {
-    flex: 0 0 auto;
-
-    font-size: var(--fs-tiny);
-    font-weight: 800;
-    white-space: nowrap;
+    flex:0 0 auto;
+    font-size:var(--fs-tiny);
+    font-weight:900;
+    white-space:nowrap;
 }
 
 .check-pass {
-    color: var(--green);
+    color:var(--green);
 }
 
 .check-fail {
-    color: var(--red);
+    color:var(--red);
 }
 
 .check-unknown {
-    color: #83919c;
+    color:#83919c;
 }
 
 .checklist-symbol.check-pass {
-    background: var(--green-soft);
-    border: 1px solid rgba(53,214,160,.35);
+    background:var(--green-soft);
+    border:1px solid rgba(53,214,160,.35);
 }
 
 .checklist-symbol.check-fail {
-    background: var(--red-soft);
-    border: 1px solid rgba(255,116,133,.35);
+    background:var(--red-soft);
+    border:1px solid rgba(255,116,133,.35);
 }
 
 .checklist-symbol.check-unknown {
-    background: rgba(131,145,156,.12);
-    border: 1px solid rgba(131,145,156,.3);
+    background:rgba(131,145,156,.12);
+    border:1px solid rgba(131,145,156,.3);
 }
 
 
 /* ======================================================
-   수동 매수 손절률 숫자 버튼
+   손절률 숫자 버튼
    ====================================================== */
 
 .common-buy-panel {
-    display: grid;
+    display:grid;
+    gap:4px;
 
-    gap: 8px;
+    margin-top:5px;
+    padding-top:5px;
 
-    margin-top: 10px;
-    padding-top: 10px;
-
-    border-top: 1px solid var(--line);
+    border-top:1px solid var(--line);
 }
 
 .stop-loss-heading {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
 
-    color: #dce6ee;
+    color:#dce6ee;
 
-    font-size: var(--fs-content);
-    font-weight: 900;
+    font-size:var(--fs-small);
+    font-weight:900;
 }
 
 .stop-loss-selected {
-    color: var(--yellow);
-
-    font-size: var(--fs-small);
+    color:var(--yellow);
+    font-size:var(--fs-tiny);
 }
 
 .stop-loss-grid {
-    display: grid;
-    grid-template-columns: repeat(10,minmax(0,1fr));
+    display:grid;
+    grid-template-columns:repeat(10,minmax(0,1fr));
 
-    gap: 4px;
+    gap:3px;
 }
 
 .stop-loss-button {
-    appearance: none;
-    -webkit-appearance: none;
+    appearance:none;
+    -webkit-appearance:none;
 
-    min-width: 0;
-    min-height: 42px;
+    min-width:0;
+    min-height:31px;
+    padding:0;
 
-    padding: 0;
+    color:#d9e5ef;
+    background:#253447;
 
-    background: #253447;
-    border: 1px solid #3c4e62;
-    border-radius: 6px;
+    border:1px solid #3c4e62;
+    border-radius:4px;
 
-    color: #d9e5ef;
+    font-size:12px;
+    font-weight:900;
+    line-height:1;
 
-    font-size: 14px;
-    font-weight: 1000;
-
-    line-height: 1;
-
-    cursor: pointer;
-    touch-action: manipulation;
+    cursor:pointer;
+    touch-action:manipulation;
 }
 
 .stop-loss-button.selected {
-    color: #17130a;
+    color:#17130a;
+    background:var(--yellow);
+    border-color:#ffdf8a;
 
-    background: var(--yellow);
-    border-color: #ffdf8a;
-
-    box-shadow: 0 0 6px rgba(232,197,110,.3);
+    box-shadow:0 0 4px rgba(232,197,110,.3);
 }
 
 .stop-loss-button:disabled {
-    opacity: .4;
-    cursor: default;
+    opacity:.4;
+    cursor:default;
 }
 
 .stop-loss-button:focus-visible,
 .candle-buy-button:focus-visible,
 .auto-control:focus-visible {
-    outline: 2px solid white;
-    outline-offset: 1px;
+    outline:2px solid white;
+    outline-offset:1px;
 }
 
 
@@ -8222,105 +6970,100 @@ section {
    ====================================================== */
 
 .common-buy-actions {
-    display: grid;
-    grid-template-columns: repeat(2,minmax(0,1fr));
-
-    gap: 7px;
+    display:grid;
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:4px;
 }
 
 .common-buy-actions .candle-buy-button {
-    height: 44px;
-
-    font-size: 13px;
-    border-radius: 7px;
+    height:34px;
+    font-size:11px;
+    border-radius:4px;
 }
 
 .common-buy-note {
-    color: #8495a5;
-
-    font-size: var(--fs-small);
-    text-align: right;
+    color:#8495a5;
+    font-size:var(--fs-tiny);
+    text-align:right;
 }
 
 .candle-buy-button {
-    appearance: none;
-    -webkit-appearance: none;
+    appearance:none;
+    -webkit-appearance:none;
 
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    display:flex;
+    align-items:center;
+    justify-content:center;
 
-    width: 100%;
-    min-width: 0;
-    height: 100%;
+    width:100%;
+    min-width:0;
+    height:100%;
 
-    margin: 0;
-    padding: 3px 2px;
+    margin:0;
+    padding:2px;
 
-    border-radius: 5px;
+    border-radius:4px;
 
-    color: white;
+    color:white;
+    font-size:10px;
+    font-weight:900;
 
-    font-size: 11px;
-    font-weight: 900;
+    line-height:1;
+    white-space:nowrap;
+    overflow:hidden;
 
-    line-height: 1;
-    white-space: nowrap;
-    overflow: hidden;
-
-    cursor: pointer;
-    touch-action: manipulation;
+    cursor:pointer;
+    touch-action:manipulation;
 }
 
 .market-buy-button {
-    background: #168653;
-    border: 1px solid var(--green);
+    background:#168653;
+    border:1px solid var(--green);
 }
 
 .reserve-buy-button {
-    background: #215da4;
-    border: 1px solid #60a5fa;
+    background:#215da4;
+    border:1px solid #60a5fa;
 }
 
 .reserve-cancel-button {
-    background: #8d3041;
-    border: 1px solid var(--red);
+    background:#8d3041;
+    border:1px solid var(--red);
 }
 
 .reserve-complete-button {
-    color: #17130a;
-
-    background: var(--yellow);
-    border: 1px solid #ffdf8a;
+    color:#17130a;
+    background:var(--yellow);
+    border:1px solid #ffdf8a;
 }
 
 .reserve-sent-button {
-    background: #168653;
-    border: 1px solid var(--green);
+    background:#168653;
+    border:1px solid var(--green);
 }
 
 .reserve-error-button {
-    background: #8d3041;
-    border: 1px solid var(--red);
+    background:#8d3041;
+    border:1px solid var(--red);
 }
 
 .candle-buy-button:disabled {
-    opacity: .4;
-    cursor: default;
+    opacity:.4;
+    cursor:default;
 }
 
 .reserve-complete-button:disabled,
 .reserve-sent-button:disabled,
 .reserve-error-button:disabled {
-    opacity: 1;
+    opacity:1;
 }
 
 .candle-buy-button:active:not(:disabled) {
-    filter: brightness(1.25);
+    filter:brightness(1.25);
 }
 
 .candle-buy-button.processing {
-    opacity: .6;
+    opacity:.6;
 }
 
 
@@ -8329,202 +7072,188 @@ section {
    ====================================================== */
 
 .reservation-item {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
 
-    gap: 9px;
+    gap:5px;
+    padding:5px 6px;
 
-    padding: 12px 10px;
-
-    border-bottom: 1px solid var(--line);
+    border-bottom:1px solid var(--line);
 }
 
 .reservation-item:last-child {
-    border-bottom: 0;
+    border-bottom:0;
 }
 
 .reservation-info {
-    flex: 1;
-    min-width: 0;
+    flex:1;
+    min-width:0;
 }
 
 .reservation-title {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
+    display:flex;
+    align-items:center;
+    flex-wrap:wrap;
 
-    gap: 6px;
-
-    color: #aab9c8;
+    gap:3px 5px;
+    color:#aab9c8;
+    font-size:var(--fs-small);
 }
 
 .reservation-title strong {
-    color: var(--text);
-
-    font-size: var(--fs-coin);
-    font-weight: 1000;
+    color:var(--text);
+    font-size:var(--fs-coin);
+    font-weight:900;
 }
 
 .reservation-status {
-    color: var(--yellow);
-
-    font-size: var(--fs-small);
-    font-weight: 900;
+    color:var(--yellow);
+    font-size:var(--fs-tiny);
+    font-weight:900;
 }
 
 .reservation-time {
-    margin-top: 5px;
-
-    color: #aab8c4;
-    font-size: var(--fs-small);
+    margin-top:3px;
+    color:#aab8c4;
+    font-size:var(--fs-tiny);
 }
 
 .reservation-error {
-    margin-top: 5px;
-
-    color: var(--red);
-    font-size: var(--fs-small);
+    margin-top:3px;
+    color:var(--red);
+    font-size:var(--fs-tiny);
 }
 
 .reservation-list-cancel {
-    width: 78px;
-    min-width: 78px;
-
-    height: 34px;
+    width:61px;
+    min-width:61px;
+    height:27px;
 }
 
 .auto-source-badge,
 .manual-source-badge {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
 
-    padding: 3px 5px;
+    padding:2px 4px;
+    border-radius:3px;
 
-    border-radius: 4px;
-
-    font-size: 9px;
-    font-weight: 1000;
-
-    line-height: 1.1;
+    font-size:8px;
+    font-weight:900;
+    line-height:1.1;
 }
 
 .auto-source-badge {
-    color: #72e8b7;
-    background: #174a39;
-    border: 1px solid #328364;
+    color:#72e8b7;
+    background:#174a39;
+    border:1px solid #328364;
 }
 
 .manual-source-badge {
-    color: #a9c5e5;
-    background: #263c52;
-    border: 1px solid #405b75;
+    color:#a9c5e5;
+    background:#263c52;
+    border:1px solid #405b75;
 }
 
 .auto-reservation-item {
-    border-left: 3px solid #328364;
+    border-left:2px solid #328364;
 }
 
 .market-buy-history-item,
 .reservation-completed-item {
-    background: rgba(53,214,160,.04);
+    background:rgba(53,214,160,.04);
 }
 
 .market-buy-pending-item {
-    background: rgba(232,197,110,.05);
+    background:rgba(232,197,110,.05);
 }
 
 .market-buy-failed-item {
-    background: rgba(255,116,133,.05);
+    background:rgba(255,116,133,.05);
 }
 
 .buy-history-detail {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
+    display:flex;
+    align-items:center;
+    flex-wrap:wrap;
 
-    gap: 4px 9px;
+    gap:2px 6px;
+    margin-top:3px;
 
-    margin-top: 5px;
-
-    color: #aab8c4;
-
-    font-size: var(--fs-small);
-    font-weight: 700;
+    color:#aab8c4;
+    font-size:var(--fs-tiny);
+    font-weight:700;
 }
 
 .buy-completed-badge {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
 
-    flex: 0 0 auto;
+    flex:0 0 auto;
 
-    min-width: 78px;
-    min-height: 32px;
+    min-width:62px;
+    min-height:25px;
+    padding:3px 4px;
 
-    padding: 5px 7px;
+    color:var(--green);
+    background:rgba(53,214,160,.12);
 
-    color: var(--green);
-    background: rgba(53,214,160,.12);
+    border:1px solid rgba(53,214,160,.5);
+    border-radius:3px;
 
-    border: 1px solid rgba(53,214,160,.5);
-    border-radius: 5px;
-
-    font-size: var(--fs-small);
-    font-weight: 900;
-    white-space: nowrap;
+    font-size:var(--fs-tiny);
+    font-weight:900;
+    white-space:nowrap;
 }
 
 .buy-pending-badge,
 .buy-unknown-badge {
-    color: var(--yellow);
-
-    background: rgba(232,197,110,.12);
-    border-color: rgba(232,197,110,.5);
+    color:var(--yellow);
+    background:rgba(232,197,110,.12);
+    border-color:rgba(232,197,110,.5);
 }
 
 .buy-failed-badge {
-    color: var(--red);
-
-    background: rgba(255,116,133,.12);
-    border-color: rgba(255,116,133,.5);
+    color:var(--red);
+    background:rgba(255,116,133,.12);
+    border-color:rgba(255,116,133,.5);
 }
 
 .buy-history-actions {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
+    display:flex;
+    align-items:center;
+    justify-content:flex-end;
+    flex:0 0 auto;
 
-    flex: 0 0 auto;
-
-    gap: 5px;
+    gap:3px;
 }
 
 .history-delete-button {
-    flex: 0 0 auto;
+    flex:0 0 auto;
 
-    width: 42px;
-    min-width: 42px;
+    width:32px;
+    min-width:32px;
+    height:25px;
 
-    height: 32px;
+    background:#8d3041;
+    border:1px solid var(--red);
 
-    background: #8d3041;
-    border: 1px solid var(--red);
+    font-size:9px;
 }
 
 .order-config-warning {
-    margin-bottom: 10px;
-    padding: 10px;
+    margin-bottom:5px;
+    padding:5px;
 
-    color: var(--yellow);
+    color:var(--yellow);
+    background:#30291b;
+    border:1px solid #6d603b;
+    border-radius:4px;
 
-    background: #30291b;
-    border: 1px solid #6d603b;
-    border-radius: 7px;
-
-    font-size: var(--fs-small);
+    font-size:var(--fs-small);
 }
 
 
@@ -8533,18 +7262,17 @@ section {
    ====================================================== */
 
 .dashboard-footer {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    flex-wrap:wrap;
 
-    gap: 3px;
+    gap:3px 7px;
+    padding:5px 2px 8px;
 
-    padding: 10px 5px 18px;
-
-    color: #718196;
-
-    font-size: var(--fs-tiny);
-    text-align: center;
+    color:#8495a5;
+    font-size:var(--fs-tiny);
+    text-align:center;
 }
 
 
@@ -8552,381 +7280,128 @@ section {
    PC 화면
    ====================================================== */
 
-@media (min-width: 900px) {
+@media (min-width:900px) {
 
     body {
-        padding: 18px;
-    }
-
-    .btc-price {
-        font-size: 33px;
-    }
-
-    .auto-buy-panel,
-    .btc-panel {
-        padding: 17px;
-    }
-
-    .three-candle-item {
-        height: 145px;
-    }
-}
-
-
-/* ======================================================
-   모바일 화면
-   ====================================================== */
-
-@media (max-width: 600px) {
-
-    :root {
-        --fs-main: 16px;
-        --fs-section: 12px;
-        --fs-coin: 15px;
-        --fs-value: 12px;
-        --fs-content: 11px;
-        --fs-small: 10px;
-        --fs-tiny: 8px;
-    }
-
-    body {
-        padding: 7px;
-    }
-
-    section {
-        margin-bottom: 9px;
-    }
-
-    .dashboard-header {
-        margin-bottom: 10px;
-        padding: 7px 1px 11px;
-    }
-
-    .dashboard-brand {
-        gap: 6px;
-    }
-
-    .dashboard-logo {
-        width: 32px;
-        height: 32px;
-        flex-basis: 32px;
-
-        font-size: 19px;
-        border-radius: 8px;
-    }
-
-    .dashboard-subtitle {
-        font-size: 8px;
-        letter-spacing: .2px;
-    }
-
-    .server-status {
-        padding: 3px 5px;
-        font-size: 8px;
+        padding:10px;
     }
 
     .btc-panel,
     .auto-buy-panel {
-        padding: 11px;
-        border-radius: 10px;
+        padding:9px;
     }
 
     .btc-price {
-        font-size: 25px;
-    }
-
-    .btc-change {
-        font-size: 14px;
-    }
-
-    .btc-logo {
-        width: 32px;
-        height: 32px;
-
-        font-size: 22px;
-    }
-
-    .btc-label {
-        font-size: 14px;
-    }
-
-    .auto-buy-title {
-        font-size: 16px;
-    }
-
-    .auto-stat {
-        min-height: 70px;
-    }
-
-    .auto-stat strong {
-        font-size: 21px;
-    }
-
-    .auto-control {
-        min-height: 44px;
-        font-size: 12px;
-    }
-
-    .auto-buy-buttons {
-        gap: 6px;
-    }
-
-    .panel-heading {
-        min-height: 40px;
-        padding: 8px;
-    }
-
-    .signal-list {
-        padding: 5px;
-    }
-
-    .signal-card-top,
-    .coin-head {
-        min-height: 50px;
-        padding: 9px 7px;
-    }
-
-    .coin-subline {
-        gap: 5px;
-        font-size: 9px;
-    }
-
-    .coin-sub-price strong,
-    .coin-sub-change strong,
-    .coin-sub-change .up,
-    .coin-sub-change .down,
-    .coin-sub-change .zero {
-        font-size: 13px;
-    }
-
-    .signal-rank,
-    .rank {
-        min-width: 27px;
-        padding: 4px;
-    }
-
-    .signal-volume-grid > div,
-    .volume-summary > div,
-    .btc-volume-grid > div {
-        min-height: 47px;
-    }
-
-    .three-candle-section {
-        padding: 8px 5px;
-    }
-
-    .three-candle-list {
-        gap: 3px;
+        font-size:25px;
     }
 
     .three-candle-item {
-        height: 124px;
-
-        grid-template-rows:
-            33px
-            minmax(0,1fr)
-            16px
-            17px
-            14px;
-
-        row-gap: 3px;
-        padding: 4px 1px;
-    }
-
-    .candle-date,
-    .candle-time {
-        font-size: 8px;
-    }
-
-    .candle-alignment-count {
-        font-size: 6px;
-        padding: 1px 2px;
-    }
-
-    .candle-pattern-visual {
-        transform: scale(.85);
-    }
-
-    .rsi-value {
-        height: 17px;
-        font-size: 7px;
-        padding: 1px;
-    }
-
-    .candle-change {
-        height: 16px;
-        font-size: 9px;
-    }
-
-    .candle-trade-value {
-        height: 14px;
-        font-size: 7px;
-    }
-
-    .checklist-grid {
-        grid-template-columns: 1fr;
-    }
-
-    .signal-checklist {
-        padding: 7px;
-    }
-
-    .ema-alignment-badge {
-        font-size: 8px;
-    }
-
-    .stop-loss-grid {
-        gap: 3px;
-    }
-
-    .stop-loss-button {
-        min-height: 38px;
-        font-size: 13px;
-    }
-
-    .common-buy-actions .candle-buy-button {
-        height: 42px;
-        font-size: 12px;
-    }
-
-    .reservation-item {
-        padding: 9px 7px;
-        gap: 5px;
-    }
-
-    .reservation-list-cancel {
-        width: 66px;
-        min-width: 66px;
-        height: 32px;
-    }
-
-    .buy-history-actions {
-        gap: 4px;
-    }
-
-    .buy-completed-badge {
-        min-width: 66px;
-        min-height: 30px;
-
-        padding: 4px 5px;
-
-        font-size: 9px;
-    }
-
-    .history-delete-button {
-        width: 35px;
-        min-width: 35px;
-        height: 30px;
-
-        font-size: 10px;
-    }
-
-    .auto-source-badge,
-    .manual-source-badge {
-        font-size: 8px;
+        height:112px;
     }
 }
 
 
 /* ======================================================
-   소형 모바일 화면
+   모바일 컴팩트 화면
    ====================================================== */
 
-@media (max-width: 380px) {
+@media (max-width:600px) {
 
     :root {
-        --fs-main: 14px;
-        --fs-section: 11px;
-        --fs-coin: 14px;
-        --fs-value: 11px;
-        --fs-content: 10px;
-        --fs-small: 9px;
-        --fs-tiny: 7px;
+        --fs-main:14px;
+        --fs-section:11px;
+        --fs-coin:13px;
+        --fs-value:11px;
+        --fs-content:10px;
+        --fs-small:9px;
+        --fs-tiny:8px;
     }
 
     body {
-        padding: 5px;
+        padding:5px;
+    }
+
+    section {
+        margin-bottom:5px;
+    }
+
+    .dashboard-header {
+        margin-bottom:5px;
+        padding:3px 0 5px;
     }
 
     .dashboard-logo {
-        width: 29px;
-        height: 29px;
-        flex-basis: 29px;
+        width:23px;
+        height:23px;
+        flex-basis:23px;
+        font-size:14px;
+    }
+
+    .dashboard-subtitle {
+        font-size:8px;
+    }
+
+    .server-status {
+        font-size:7px;
+    }
+
+    .btc-panel,
+    .auto-buy-panel {
+        padding:6px;
+        border-radius:5px;
     }
 
     .btc-price {
-        font-size: 22px;
+        font-size:20px;
     }
 
-    .auto-buy-panel,
-    .btc-panel {
-        padding: 9px;
+    .btc-change {
+        font-size:12px;
     }
 
-    .auto-buy-grid {
-        gap: 4px;
+    .btc-logo {
+        width:20px;
+        height:20px;
+        font-size:14px;
+    }
+
+    .auto-stat {
+        min-height:42px;
     }
 
     .auto-stat strong {
-        font-size: 19px;
+        font-size:14px;
     }
 
-    .auto-buy-flow {
-        gap: 4px;
+    .auto-control {
+        min-height:32px;
+        font-size:10px;
     }
 
-    .three-candle-item {
-        height: 118px;
-
-        grid-template-rows:
-            29px
-            minmax(0,1fr)
-            15px
-            16px
-            13px;
+    .panel-heading {
+        min-height:28px;
+        padding:4px 5px;
     }
 
-    .candle-date,
-    .candle-time {
-        font-size: 7px;
+    .signal-card-top,
+    .coin-head {
+        min-height:32px;
+        padding:4px 5px;
     }
 
-    .candle-alignment-count {
-        font-size: 5px;
+    .signal-rank,
+    .rank {
+        min-width:21px;
+        min-height:18px;
+        padding:2px 3px;
     }
 
-    .rsi-value {
-        height: 16px;
-        font-size: 6px;
+    .coin-name-block {
+        gap:3px 6px;
     }
 
-    .candle-change {
-        height: 15px;
-        font-size: 8px;
-    }
-
-    .candle-trade-value {
-        height: 13px;
-        font-size: 6px;
-    }
-
-    .stop-loss-grid {
-        gap: 2px;
-    }
-
-    .stop-loss-button {
-        min-height: 36px;
-        font-size: 12px;
-    }
-
-    .buy-completed-badge {
-        font-size: 8px;
-    }
-
-    .history-delete-button {
-        width: 30px;
-        min-width: 30px;
-        font-size: 9px;
+    .coin-subline {
+        gap:3px 5px;
     }
 
     .coin-sub-price strong,
@@ -8934,7 +7409,203 @@ section {
     .coin-sub-change .up,
     .coin-sub-change .down,
     .coin-sub-change .zero {
-        font-size: 12px;
+        font-size:11px;
+    }
+
+    .btc-volume-grid > div,
+    .signal-volume-grid > div,
+    .volume-summary > div {
+        min-height:32px;
+        padding:3px 1px;
+    }
+
+    .three-candle-section {
+        padding:4px 3px;
+    }
+
+    .three-candle-list {
+        gap:2px;
+    }
+
+    .three-candle-item {
+        height:104px;
+
+        grid-template-rows:
+            28px
+            minmax(0,1fr)
+            13px
+            14px
+            12px;
+
+        row-gap:2px;
+        padding:3px 1px;
+        border-radius:3px;
+    }
+
+    .candle-date,
+    .candle-time {
+        font-size:8px;
+    }
+
+    .candle-alignment-count {
+        font-size:6px;
+    }
+
+    .candle-pattern-visual {
+        transform:scale(.75);
+    }
+
+    .rsi-value {
+        height:14px;
+        font-size:7px;
+    }
+
+    .candle-change {
+        font-size:8px;
+    }
+
+    .candle-trade-value {
+        font-size:7px;
+    }
+
+    .checklist-grid {
+        grid-template-columns:1fr;
+    }
+
+    .stop-loss-grid {
+        gap:3px;
+    }
+
+    .stop-loss-button {
+        min-height:30px;
+        font-size:11px;
+    }
+
+    .common-buy-actions .candle-buy-button {
+        height:34px;
+        font-size:11px;
+    }
+
+    .reservation-item {
+        padding:5px;
+        gap:4px;
+    }
+
+    .reservation-list-cancel {
+        width:58px;
+        min-width:58px;
+        height:26px;
+        font-size:9px;
+    }
+
+    .buy-completed-badge {
+        min-width:57px;
+        min-height:25px;
+        font-size:8px;
+    }
+
+    .history-delete-button {
+        width:30px;
+        min-width:30px;
+        height:25px;
+    }
+}
+
+
+/* ======================================================
+   소형 모바일
+   ====================================================== */
+
+@media (max-width:380px) {
+
+    :root {
+        --fs-main:13px;
+        --fs-section:11px;
+        --fs-coin:12px;
+        --fs-value:10px;
+        --fs-content:10px;
+        --fs-small:9px;
+        --fs-tiny:8px;
+    }
+
+    body {
+        padding:4px;
+    }
+
+    .dashboard-logo {
+        display:none;
+    }
+
+    .dashboard-time {
+        font-size:7px;
+    }
+
+    .btc-price {
+        font-size:19px;
+    }
+
+    .btc-panel,
+    .auto-buy-panel {
+        padding:5px;
+    }
+
+    .auto-stat strong {
+        font-size:13px;
+    }
+
+    .three-candle-item {
+        height:101px;
+
+        grid-template-rows:
+            27px
+            minmax(0,1fr)
+            13px
+            13px
+            12px;
+    }
+
+    .candle-date,
+    .candle-time {
+        font-size:7px;
+    }
+
+    .candle-alignment-count {
+        font-size:6px;
+        padding:1px;
+    }
+
+    .rsi-value {
+        height:13px;
+        font-size:7px;
+    }
+
+    .candle-trade-value {
+        font-size:6px;
+    }
+
+    .stop-loss-grid {
+        gap:2px;
+    }
+
+    .stop-loss-button {
+        min-height:30px;
+        font-size:11px;
+    }
+
+    .coin-sub-price strong,
+    .coin-sub-change strong,
+    .coin-sub-change .up,
+    .coin-sub-change .down,
+    .coin-sub-change .zero {
+        font-size:10px;
+    }
+
+    .candle-heading-meta {
+        font-size:7px;
+    }
+
+    .buy-completed-badge {
+        font-size:7px;
     }
 }
 
@@ -8950,15 +7621,10 @@ BUY_SCRIPT = r"""
 let orderProcessing = false;
 
 const actionLabels = {
-
     market: "시장가 매수",
-
     reserve: "예약매수",
-
     cancel: "예약취소",
-
     delete_market: "시장가 매수 기록 삭제",
-
     delete_reservation: "예약매수 기록 삭제"
 };
 
@@ -8966,13 +7632,9 @@ const actionLabels = {
 function timeframeLabel(timeframe) {
 
     const labels = {
-
         "15m": "15분봉",
-
         "1h": "1시간봉",
-
         "4h": "4시간봉",
-
         "1d": "일봉"
     };
 
@@ -9035,9 +7697,7 @@ async function postOrderAction(url, payload) {
         credentials: "same-origin",
 
         headers: {
-
             "Content-Type": "application/json",
-
             "X-Order-Action": "1"
         },
 
@@ -9047,7 +7707,6 @@ async function postOrderAction(url, payload) {
     let result;
 
     try {
-
         result = await response.json();
 
     } catch (_) {
@@ -9060,11 +7719,8 @@ async function postOrderAction(url, payload) {
     if (!response.ok) {
 
         throw new Error(
-
             typeof result.detail === "string"
-
                 ? result.detail
-
                 : "처리 요청 오류"
         );
     }
@@ -9113,18 +7769,13 @@ async function toggleAutoBuy(button) {
     const originalText = button.textContent;
 
     button.disabled = true;
-
     button.textContent = "처리중";
 
     try {
 
         const result = await postOrderAction(
-
             "/auto_buy_toggle",
-
-            {
-                enabled: enabled
-            }
+            {enabled: enabled}
         );
 
         window.alert(
@@ -9140,9 +7791,7 @@ async function toggleAutoBuy(button) {
         );
 
         button.textContent = originalText;
-
         button.disabled = false;
-
         orderProcessing = false;
 
         window.location.reload();
@@ -9162,7 +7811,7 @@ document.addEventListener(
             return;
         }
 
-        // 자동매수 ON / OFF 버튼
+        // 자동매수 ON/OFF
 
         const autoButton = event.target.closest(
             "[data-auto-buy-toggle]"
@@ -9175,10 +7824,8 @@ document.addEventListener(
             }
 
             await toggleAutoBuy(autoButton);
-
             return;
         }
-
 
         // 손절률 숫자 버튼
 
@@ -9201,27 +7848,18 @@ document.addEventListener(
             );
 
             if (
-
                 panel
-
                 && Number.isInteger(value)
-
                 && value >= 1
-
                 && value <= 10
             ) {
-
-                selectStopLoss(
-                    panel,
-                    value
-                );
+                selectStopLoss(panel, value);
             }
 
             return;
         }
 
-
-        // 수동 매수 / 취소 / 기록 삭제 버튼
+        // 수동 매수 / 예약취소 / 기록 삭제
 
         const button = event.target.closest(
             "button.candle-buy-button"
@@ -9232,30 +7870,21 @@ document.addEventListener(
         }
 
         const action = button.dataset.action;
-
         const market = button.dataset.market;
-
         const timeframe = button.dataset.timeframe;
-
         const candleStart = button.dataset.candleStart;
 
         if (
-
             !action
-
             || !market
-
             || !timeframe
-
             || !candleStart
         ) {
             return;
         }
 
         if (
-
             action === "delete_market"
-
             && !button.dataset.requestId
         ) {
 
@@ -9271,20 +7900,15 @@ document.addEventListener(
         );
 
         const candleTime = candleStart
-
             .replace("T", " ")
-
             .slice(0, 16);
 
         let stopLoss = null;
 
-
-        // 시장가 / 예약매수
+        // 시장가 매수 / 예약매수
 
         if (
-
             action === "market"
-
             || action === "reserve"
         ) {
 
@@ -9293,20 +7917,14 @@ document.addEventListener(
             );
 
             stopLoss = Number(
-
                 panel
-
                     ? panel.dataset.selectedStop
-
                     : 0
             );
 
             if (
-
                 !Number.isInteger(stopLoss)
-
                 || stopLoss < 1
-
                 || stopLoss > 10
             ) {
 
@@ -9322,21 +7940,17 @@ document.addEventListener(
 
         } else {
 
-
-            // 예약취소 / 기록 삭제 확인창
+            // 취소 / 기록 삭제 확인창
 
             let message =
 
                 market.replace("KRW-", "")
 
                 + "\n"
-
                 + timeframeLabel(timeframe)
 
                 + "\n"
-
                 + "캔들: "
-
                 + candleTime
 
                 + "\n\n";
@@ -9363,7 +7977,6 @@ document.addEventListener(
                     + "실제 매수 주문에는 영향을 주지 않습니다.";
 
             } else {
-
                 return;
             }
 
@@ -9372,7 +7985,6 @@ document.addEventListener(
             }
         }
 
-
         // 주문 처리 시작
 
         orderProcessing = true;
@@ -9380,9 +7992,7 @@ document.addEventListener(
         const originalText = button.textContent;
 
         button.disabled = true;
-
         button.classList.add("processing");
-
         button.textContent = "처리중";
 
         try {
@@ -9415,26 +8025,17 @@ document.addEventListener(
                 "/buy_action",
 
                 {
-
                     action: action,
-
                     market: market,
-
                     timeframe: timeframe,
-
                     candle_start: candleStart,
-
                     request_id: requestId,
-
                     stop_loss: stopLoss
                 }
             );
 
             let resultMessage = (
-
-                result.message
-
-                || label + " 완료"
+                result.message || label + " 완료"
             );
 
             if (result.stop_loss !== undefined) {
@@ -9455,9 +8056,7 @@ document.addEventListener(
                     "\n예약 마감: "
 
                     + result.candle_end
-
                         .replace("T", " ")
-
                         .slice(0, 16);
             }
 
@@ -9471,28 +8070,21 @@ document.addEventListener(
             }
 
             window.alert(resultMessage);
-
             window.location.reload();
 
         } catch (error) {
 
             window.alert(
-
                 error.message
-
                 || "대시보드 매수 기록을 확인하세요."
             );
 
             button.textContent = originalText;
-
             button.classList.remove("processing");
-
             button.disabled = false;
-
             orderProcessing = false;
 
             // 자동 재전송 없음
-
             window.location.reload();
         }
     }
@@ -9500,14 +8092,12 @@ document.addEventListener(
 
 
 // ========================================================
-// 기존 60초 자동 새로고침
-// 매수 처리 중에는 새로고침 보류
+// 60초 자동 새로고침
 // ========================================================
 
 setInterval(function() {
 
     if (!orderProcessing) {
-
         window.location.reload();
     }
 
@@ -9542,11 +8132,8 @@ def dashboard_header_html():
     exchange_text = " · ".join(exchanges)
 
     ready = (
-
         latest_upbit_update_time != "-"
-
         if USE_UPBIT == "Y"
-
         else latest_btc_okx_price is not None
     )
 
@@ -9567,9 +8154,7 @@ def dashboard_header_html():
 
         <div class="dashboard-brand">
 
-            <div class="dashboard-logo">
-                ↗
-            </div>
+            <div class="dashboard-logo">↗</div>
 
             <div>
 
@@ -9580,9 +8165,7 @@ def dashboard_header_html():
                 <div class="dashboard-subtitle">
 
                     {exchange_text}
-
                     · {timeframes}
-
                     · TOP {TOP_N}
 
                 </div>
@@ -9594,17 +8177,12 @@ def dashboard_header_html():
         <div class="dashboard-status">
 
             <span class="{status_css}">
-
                 <span class="status-dot"></span>
-
                 {status_text}
-
             </span>
 
             <span class="dashboard-time">
-
                 {html.escape(latest_upbit_update_time)}
-
             </span>
 
         </div>
@@ -9617,10 +8195,7 @@ def dashboard_header_html():
 # DASHBOARD
 # =========================================================
 
-@app.get(
-    "/",
-    response_class=HTMLResponse
-)
+@app.get("/", response_class=HTMLResponse)
 def dashboard(
     credentials: HTTPBasicCredentials = Depends(security)
 ):
@@ -9631,12 +8206,12 @@ def dashboard(
 
     market_buy_records = get_market_buy_records()
 
-    # 1. BTC 시황
+    # BTC 시황
     content = btc_html()
 
     if USE_UPBIT == "Y":
 
-        # 2. 자동 예약매수 제어판
+        # 자동 예약매수
         content += auto_buy_panel()
 
         if not ORDER_DASHBOARD_PASSWORD:
@@ -9645,28 +8220,27 @@ def dashboard(
             <div class="order-config-warning">
 
                 매수 기능 비활성화:
-
                 ORDER_DASHBOARD_PASSWORD 설정 필요
 
             </div>
             """
 
-        # 3. 시장가 매수 기록
+        # 시장가 매수 기록
         content += market_buy_section(
             market_buy_records
         )
 
-        # 4. 자동 / 수동 예약매수 관리
+        # 자동 / 수동 예약매수 관리
         content += reservation_section(
             reservation_states
         )
 
-        # 5. SIGNAL 종목
+        # SIGNAL 종목
         content += signal_section(
             reservation_states
         )
 
-        # 6. TOP 거래대금 순위
+        # 거래대금 순위
         if SHOW_TOP_LIST == "Y":
 
             content += ranking_section(
@@ -9682,18 +8256,12 @@ def dashboard(
 
         <meta charset="utf-8">
 
-        <meta
-            name="viewport"
-            content="width=device-width, initial-scale=1"
-        >
+        <meta name="viewport"
+              content="width=device-width, initial-scale=1">
 
-        <title>
-            TRADING SIGNAL CENTER
-        </title>
+        <title>TRADING SIGNAL CENTER</title>
 
-        <style>
-            {CSS}
-        </style>
+        <style>{CSS}</style>
 
     </head>
 
@@ -9705,24 +8273,15 @@ def dashboard(
 
         <footer class="dashboard-footer">
 
-            <span>
-                TRADING SIGNAL CENTER
-            </span>
+            <span>KST · 60초 새로고침</span>
 
             <span>
-                매수완료는 웹훅 전송 시도 기준이며
-                실제 체결 확인을 의미하지 않습니다.
-            </span>
-
-            <span>
-                KST · 자동 새로고침 60초
+                매수완료는 웹훅 전송 시도 기준 · 실제 체결 확인 아님
             </span>
 
         </footer>
 
-        <script>
-            {BUY_SCRIPT}
-        </script>
+        <script>{BUY_SCRIPT}</script>
 
     </body>
 
@@ -9741,11 +8300,7 @@ def scheduler():
             schedule.run_pending()
 
         except Exception as e:
-
-            log.exception(
-                "scheduler: %s",
-                e
-            )
+            log.exception("scheduler: %s", e)
 
         time.sleep(1)
 
@@ -9757,7 +8312,7 @@ def scheduler():
 @app.on_event("startup")
 def startup():
 
-    # 기존 DB 유지 및 신규 필드 자동 추가
+    # 기존 DB 기록 유지
     init_order_db()
 
     timeframes = ", ".join(
@@ -9766,11 +8321,8 @@ def startup():
     )
 
     conditions = [
-
         label
-
         for _, label, use in get_signal_conditions()
-
         if use == "Y"
     ]
 
@@ -9796,11 +8348,8 @@ def startup():
 
     log.info(
         "EMA 설정 | %s",
-
         ", ".join(
-
             f"EMA{period}={use}"
-
             for _, period, use in get_ema_settings()
         )
     )
@@ -9849,57 +8398,23 @@ def startup():
         DISPLAY_CANDLE_COUNT
     )
 
-    log.info(
-        "일봉 기준: KST 09시"
-    )
+    log.info("일봉 기준: KST 09시")
+    log.info("4시간봉 기준: KST 09, 13, 17, 21, 01, 05시")
 
-    log.info(
-        "4시간봉 기준: KST 09, 13, 17, 21, 01, 05시"
-    )
+    log.info("실제 골든크로스 녹색 / 데드크로스 적색")
+    log.info("SIGNAL 조건: 골든크로스만 사용")
 
-    log.info(
-        "실제 골든크로스 녹색 / 데드크로스 적색"
-    )
+    log.info("RSI 상한 상승 돌파 캔들 노란색 강조")
+    log.info("RSI 하한 하락 돌파 캔들 빨간색 강조")
 
-    log.info(
-        "SIGNAL 조건: 골든크로스만 사용"
-    )
+    log.info("EMA 배열 카운팅은 첫 캔들부터 1로 계산")
+    log.info("SIGNAL은 시간봉별 모든 활성 조건 통과 시 선정")
+    log.info("활성 시간봉 중 하나라도 통과하면 SIGNAL 표시")
 
-    log.info(
-        "RSI 상한 상승 돌파 캔들 노란색 강조"
-    )
-
-    log.info(
-        "RSI 하한 하락 돌파 캔들 빨간색 강조"
-    )
-
-    log.info(
-        "EMA 배열 카운팅은 첫 캔들부터 1로 계산"
-    )
-
-    log.info(
-        "SIGNAL은 시간봉별 모든 활성 조건 통과 시 선정"
-    )
-
-    log.info(
-        "활성 시간봉 중 하나라도 통과하면 SIGNAL 표시"
-    )
-
-    log.info(
-        "거래대금: 24H / -1일 / -2일"
-    )
-
-    log.info(
-        "SIGNAL 정렬: 업비트 24시간 거래대금 순"
-    )
-
-    log.info(
-        "BTC 거래대금 단위: USDT"
-    )
-
-    log.info(
-        "업비트 유의종목 및 시장경보 표시"
-    )
+    log.info("거래대금: 24H / -1일 / -2일")
+    log.info("SIGNAL 정렬: 업비트 24시간 거래대금 순")
+    log.info("BTC 거래대금 단위: USDT")
+    log.info("업비트 유의종목 및 시장경보 표시")
 
     log.info(
         "매수 웹훅 | 사용=%s | volume=%s",
@@ -9917,97 +8432,37 @@ def startup():
         RESERVATION_CLOSE_DELAY
     )
 
-    log.info(
-        "수동 매수 손절률 직접 선택: 1~10%%"
-    )
+    log.info("수동 매수 손절률 직접 선택: 1~10%%")
+    log.info("시장가 매수: 선택 손절률로 즉시 웹훅 전송")
+    log.info("예약매수: 선택 손절률 저장 후 캔들 마감에 전송")
 
-    log.info(
-        "시장가 매수: 선택 손절률로 즉시 웹훅 전송"
-    )
+    log.info("신규 매수: 캔들 변동률 무관")
+    log.info("기존 예약: 기존 종가 변동률 방식 유지")
 
-    log.info(
-        "예약매수: 선택 손절률 저장 후 캔들 마감에 전송"
-    )
+    log.info("예약취소: 동일 종목/시간봉/캔들 기준")
+    log.info("웹훅 전송 시 API KEY 제외")
 
-    log.info(
-        "신규 매수: 캔들 변동률 무관"
-    )
+    log.info("시장가 매수 요청을 웹훅 전송 전에 DB 저장")
+    log.info("시장가 매수 요청시간 및 캔들 시간 구분")
 
-    log.info(
-        "기존 예약: 기존 종가 변동률 방식 유지"
-    )
+    log.info("예약매수 완료 기록 유지")
+    log.info("예약대기 종목 우선 표시")
+    log.info("시장가 매수 기록은 최신 요청 순으로 표시")
 
-    log.info(
-        "예약취소: 동일 종목/시간봉/캔들 기준"
-    )
+    log.info("매수완료 기준: 웹훅 전송 시도 완료")
+    log.info("웹훅 응답 및 연결 오류는 로그에만 기록")
+    log.info("웹훅 자동 재전송 없음")
+    log.info("매수완료는 실제 거래소 체결 확인을 의미하지 않음")
 
-    log.info(
-        "웹훅 전송 시 API KEY 제외"
-    )
+    log.info("매수미전송 기록에 선택 손절률 및 처리시간 저장")
+    log.info("시장가 매수완료 및 미전송 기록 개별 삭제 가능")
+    log.info("예약매수완료 및 미전송 기록 개별 삭제 가능")
 
-    log.info(
-        "시장가 매수 요청을 웹훅 전송 전에 DB 저장"
-    )
+    log.info("삭제한 기록은 재시작 후에도 화면에서 제외")
+    log.info("삭제한 내부 주문 이력은 중복 방지를 위해 유지")
+    log.info("자동 초기화 및 자동 삭제 기능 없음")
 
-    log.info(
-        "시장가 매수 요청시간 및 캔들 시간 구분"
-    )
-
-    log.info(
-        "예약매수 완료 기록 유지"
-    )
-
-    log.info(
-        "예약대기 종목 우선 표시"
-    )
-
-    log.info(
-        "시장가 매수 기록은 최신 요청 순으로 표시"
-    )
-
-    log.info(
-        "매수완료 기준: 웹훅 전송 시도 완료"
-    )
-
-    log.info(
-        "웹훅 응답 및 연결 오류는 로그에만 기록"
-    )
-
-    log.info(
-        "웹훅 자동 재전송 없음"
-    )
-
-    log.info(
-        "매수완료는 실제 거래소 체결 확인을 의미하지 않음"
-    )
-
-    log.info(
-        "매수미전송 기록에 선택 손절률 및 처리시간 저장"
-    )
-
-    log.info(
-        "시장가 매수완료 및 미전송 기록 개별 삭제 가능"
-    )
-
-    log.info(
-        "예약매수완료 및 미전송 기록 개별 삭제 가능"
-    )
-
-    log.info(
-        "삭제한 기록은 재시작 후에도 화면에서 제외"
-    )
-
-    log.info(
-        "삭제한 내부 주문 이력은 중복 방지를 위해 유지"
-    )
-
-    log.info(
-        "자동 초기화 및 자동 삭제 기능 없음"
-    )
-
-    # =====================================================
-    # 자동 예약매수 설정 로그
-    # =====================================================
+    # 자동 예약매수
 
     log.info(
         "자동 예약매수 | 상태=%s | 손절률=%s%%",
@@ -10015,25 +8470,11 @@ def startup():
         AUTO_BUY_STOP_LOSS
     )
 
-    log.info(
-        "자동 예약매수 | SIGNAL 종목 종가 매수"
-    )
-
-    log.info(
-        "자동 예약매수 | 동일 골든크로스 중복 방지"
-    )
-
-    log.info(
-        "자동 예약매수 | ON/OFF DB 저장 및 재시작 후 유지"
-    )
-
-    log.info(
-        "자동 예약매수 | OFF 시 자동 예약대기만 취소"
-    )
-
-    log.info(
-        "자동 예약매수 | 수동 예약은 영향 없음"
-    )
+    log.info("자동 예약매수 | SIGNAL 종목 종가 매수")
+    log.info("자동 예약매수 | 동일 골든크로스 중복 방지")
+    log.info("자동 예약매수 | ON/OFF DB 저장 및 재시작 후 유지")
+    log.info("자동 예약매수 | OFF 시 자동 예약대기만 취소")
+    log.info("자동 예약매수 | 수동 예약은 영향 없음")
 
     log.info(
         "자동 예약매수 | 마감 후 %s초 초과 시 미전송",
@@ -10044,6 +8485,8 @@ def startup():
         "자동 예약매수 | 등록 후 시그널 이탈 여부와 무관하게 예약 유지"
     )
 
+    log.info("대시보드 | 컴팩트 모바일 디자인 적용")
+
     if not ORDER_DASHBOARD_PASSWORD:
 
         log.warning(
@@ -10052,14 +8495,12 @@ def startup():
         )
 
     # 최초 데이터 업데이트
-
     threading.Thread(
         target=update_dashboard,
         daemon=True
     ).start()
 
     # 주기적 데이터 업데이트
-
     schedule.every(
         UPDATE_MINUTES
     ).minutes.do(
@@ -10067,14 +8508,12 @@ def startup():
     )
 
     # 스케줄러 실행
-
     threading.Thread(
         target=scheduler,
         daemon=True
     ).start()
 
     # 예약매수 감시 실행
-
     threading.Thread(
         target=reservation_worker,
         daemon=True
