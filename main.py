@@ -64,19 +64,20 @@ MAX_RETRIES = 20
 
 
 # =========================================================
-# 자동 예약매수 설정
+# 자동 시장가 매수 설정
 # =========================================================
 
 AUTO_BUY_DEFAULT = 0
 AUTO_BUY_STOP_LOSS = 10
-AUTO_BUY_MAX_DELAY_SECONDS = 60
 
-# 자동매수 정책
+# SIGNAL 조건 충족 시 즉시 시장가 매수
 # 일반 종목: 매수 가능
 # 시장경보: 매수 가능
 # 유의종목: 매수 차단
 # 유의종목 + 시장경보: 매수 차단
 # 유의 여부 확인 실패: 자동매수 차단
+# 동일 골든크로스 중복 자동매수 방지
+# 동일 캔들 중복 자동매수 방지
 # 수동매수는 기존 기능 유지
 
 
@@ -408,6 +409,7 @@ def retry(func, *args, **kwargs):
     for n in range(MAX_RETRIES):
         try:
             wait_request()
+
             r = func(*args, **kwargs)
 
             if (
@@ -791,26 +793,41 @@ def init_order_db():
               AND error_message LIKE '서버 재시작:%'
         """)
 
-        # OFF 상태에서는 자동 예약 취소
+        # 자동 예약매수 폐지
+        # 기존 자동 예약대기만 취소
+        # 수동 예약 및 완료 기록은 유지
+        # 기존 시그널 중복매수 방지 기록도 유지
 
-        conn.execute("""
+        cursor = conn.execute("""
             UPDATE buy_reservations
             SET status = 'cancelled',
                 updated_at = ?,
                 error_message = NULL
             WHERE source = 'auto'
               AND status = 'pending'
-              AND EXISTS (
-                  SELECT 1
-                  FROM auto_buy_settings
-                  WHERE id = 1 AND enabled = 0
-              )
         """, (kst(),))
+
+        if cursor.rowcount:
+            log.info(
+                "자동 시장가 매수 전환 | 기존 자동예약 취소=%s건",
+                cursor.rowcount
+            )
 
         conn.execute("""
             CREATE INDEX IF NOT EXISTS
             idx_auto_reservation_source
             ON buy_reservations (source, status)
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS
+            idx_auto_market_buy
+            ON market_buy_requests (
+                market,
+                timeframe,
+                candle_start,
+                stop_loss_mode
+            )
         """)
 
     log.info(
@@ -950,17 +967,17 @@ def get_order_candle(market, timeframe, candle_start):
     )
 
     if timeframe == "1d":
-        endpoint = (
-            "https://api.upbit.com/v1/candles/days"
-        )
+        endpoint = "https://api.upbit.com/v1/candles/days"
 
     else:
         unit = TIMEFRAME_MINUTES[timeframe]
+
         endpoint = (
             f"https://api.upbit.com/v1/candles/minutes/{unit}"
         )
 
     for attempt in range(2):
+
         now = datetime.now(KST)
 
         params = {
@@ -982,6 +999,7 @@ def get_order_candle(market, timeframe, candle_start):
         )
 
         response.raise_for_status()
+
         data = response.json()
 
         if not isinstance(data, list) or not data:
@@ -995,6 +1013,7 @@ def get_order_candle(market, timeframe, candle_start):
         ).replace(tzinfo=KST)
 
         if returned_start != start:
+
             if attempt == 0 and datetime.now(KST) >= end:
                 continue
 
@@ -1039,7 +1058,7 @@ def get_upbit_warning_for_auto_buy(market):
     False : 유의종목 아님 → 자동매수 가능
     None  : 확인 실패 → 자동매수 차단
 
-    시장경보(caution)는 매수 차단 조건으로 사용하지 않음.
+    시장경보는 매수 차단 조건으로 사용하지 않음.
     수동매수에는 적용하지 않음.
     """
 
@@ -1053,6 +1072,7 @@ def get_upbit_warning_for_auto_buy(market):
         )
 
         response.raise_for_status()
+
         data = response.json()
 
         if not isinstance(data, list):
@@ -1073,10 +1093,11 @@ def get_upbit_warning_for_auto_buy(market):
 
             warning = event.get("warning")
 
-            # 유의종목 여부만 확인
-            # 시장경보는 무시
-
-            return warning if type(warning) is bool else None
+            return (
+                warning
+                if type(warning) is bool
+                else None
+            )
 
     except Exception as e:
 
@@ -1103,6 +1124,7 @@ def send_buy_webhook(market, stop_loss):
         return "failed", "손절률 계산 오류"
 
     if stop_loss <= 0:
+
         error_message = (
             f"캔들 변동률 {stop_loss:.2f}%: "
             "0% 이하로 매수 미전송"
@@ -1131,6 +1153,7 @@ def send_buy_webhook(market, stop_loss):
     )
 
     try:
+
         with requests.post(
             BUY_WEBHOOK_URL,
             json=payload,
@@ -1146,6 +1169,7 @@ def send_buy_webhook(market, stop_loss):
             )
 
             if not 200 <= response.status_code < 300:
+
                 log.warning(
                     "BUY WEBHOOK HTTP 응답 | %s | HTTP %s",
                     market,
@@ -1172,7 +1196,7 @@ def send_buy_webhook(market, stop_loss):
 
 
 # =========================================================
-# 자동 예약매수 상태 조회
+# 자동 시장가 매수 상태 조회
 # =========================================================
 
 def get_auto_buy_info():
@@ -1186,8 +1210,8 @@ def get_auto_buy_info():
 
         rows = conn.execute("""
             SELECT status, COUNT(*) AS total
-            FROM buy_reservations
-            WHERE source = 'auto'
+            FROM market_buy_requests
+            WHERE stop_loss_mode = 'auto'
               AND hidden = 0
             GROUP BY status
         """).fetchall()
@@ -1199,7 +1223,7 @@ def get_auto_buy_info():
 
     return {
         "enabled": bool(setting and setting["enabled"]),
-        "pending": counts.get("pending", 0),
+        "pending": 0,
         "sending": counts.get("sending", 0),
         "completed": counts.get("sent", 0),
         "failed": counts.get("failed", 0)
@@ -1207,7 +1231,7 @@ def get_auto_buy_info():
 
 
 # =========================================================
-# 자동 예약매수 ON / OFF
+# 자동 시장가 매수 ON / OFF
 # =========================================================
 
 def set_auto_buy_enabled(enabled):
@@ -1225,6 +1249,9 @@ def set_auto_buy_enabled(enabled):
 
         if not enabled:
 
+            # 기존 자동 예약대기가 존재할 경우 취소
+            # 수동 예약은 영향 없음
+
             cursor = conn.execute("""
                 UPDATE buy_reservations
                 SET status = 'cancelled',
@@ -1237,7 +1264,7 @@ def set_auto_buy_enabled(enabled):
             cancelled = cursor.rowcount
 
     log.info(
-        "자동 예약매수 | %s | 자동 예약취소=%s",
+        "자동 시장가 매수 | %s | 기존 자동예약 취소=%s",
         "ON" if enabled else "OFF",
         cancelled
     )
@@ -1247,9 +1274,9 @@ def set_auto_buy_enabled(enabled):
         "enabled": enabled,
         "cancelled": cancelled,
         "message": (
-            "자동 예약매수 ON"
+            "자동 시장가 매수 ON"
             if enabled
-            else f"자동 예약매수 OFF / 예약취소 {cancelled}건"
+            else "자동 시장가 매수 OFF"
         )
     }
 
@@ -1280,8 +1307,8 @@ def get_auto_signal_start(analysis, current_start):
 
 
 # =========================================================
-# SIGNAL 종목 자동 예약매수 등록
-# 유의종목 제외 / 시장경보 허용
+# SIGNAL 조건 충족 시 자동 시장가 매수
+# 기존 함수명 유지
 # =========================================================
 
 def auto_reserve_signals(rows):
@@ -1292,106 +1319,102 @@ def auto_reserve_signals(rows):
     ):
         return
 
-    if AUTO_BUY_STOP_LOSS not in STOP_LOSS_OPTIONS:
+    if (
+        type(AUTO_BUY_STOP_LOSS) is not int
+        or AUTO_BUY_STOP_LOSS not in STOP_LOSS_OPTIONS
+    ):
         log.error("자동매수 손절률 설정 오류")
         return
 
-    with order_db() as conn:
+    if not get_auto_buy_info()["enabled"]:
+        return
 
-        conn.execute("BEGIN IMMEDIATE")
+    for row in rows:
 
-        setting = conn.execute("""
-            SELECT enabled
-            FROM auto_buy_settings
-            WHERE id = 1
-        """).fetchone()
+        if not row.get("signal_pass"):
+            continue
 
-        if not setting or not setting["enabled"]:
-            return
+        market = row["market"]
 
-        for row in rows:
+        # 유의종목 자동매수 제외
+        # 시장경보 종목은 매수 허용
 
-            if not row.get("signal_pass"):
+        market_status = row.get(
+            "market_status"
+        ) or []
+
+        if "유의" in market_status:
+
+            log.info(
+                "자동 시장가 매수 제외 | %s | 유의종목",
+                market
+            )
+
+            continue
+
+        for timeframe in row.get(
+            "signal_timeframes", []
+        ):
+
+            if timeframe not in get_active_timeframes():
                 continue
 
-            market = row["market"]
+            if not get_auto_buy_info()["enabled"]:
+                return
 
-            # =============================================
-            # 유의종목 자동 예약매수 제외
-            # 시장경보는 자동매수 가능
-            # =============================================
+            now = datetime.now(KST)
 
-            market_status = row.get(
-                "market_status"
+            start = get_candle_start(
+                now,
+                timeframe
+            )
+
+            start_key = candle_time_key(start)
+
+            analysis = row.get(
+                "timeframe_analyses", {}
+            ).get(timeframe, {})
+
+            candles = analysis.get(
+                "last_three_patterns"
             ) or []
 
-            if "유의" in market_status:
+            current_candle = next(
+                (
+                    candle
+                    for candle in reversed(candles)
+                    if candle["start"] == start
+                ),
+                None
+            )
 
-                log.info(
-                    "자동 예약매수 제외 | %s | 유의종목",
-                    market
-                )
-
+            if current_candle is None:
                 continue
 
-            for timeframe in row.get(
-                "signal_timeframes", []
+            open_price = number(
+                current_candle.get("open")
+            )
+
+            if (
+                open_price is None
+                or not math.isfinite(open_price)
+                or open_price <= 0
             ):
+                continue
 
-                if timeframe not in get_active_timeframes():
-                    continue
+            signal_start = get_auto_signal_start(
+                analysis,
+                start
+            )
 
-                now = datetime.now(KST)
+            if signal_start is None:
+                continue
 
-                start = get_candle_start(
-                    now,
-                    timeframe
-                )
+            # =============================================
+            # 동일 골든크로스 중복매수 확인
+            # =============================================
 
-                end = start + timedelta(
-                    minutes=TIMEFRAME_MINUTES[timeframe]
-                )
-
-                analysis = row.get(
-                    "timeframe_analyses", {}
-                ).get(timeframe, {})
-
-                candles = analysis.get(
-                    "last_three_patterns"
-                ) or []
-
-                current_candle = next(
-                    (
-                        candle
-                        for candle in reversed(candles)
-                        if candle["start"] == start
-                    ),
-                    None
-                )
-
-                if current_candle is None:
-                    continue
-
-                open_price = number(
-                    current_candle.get("open")
-                )
-
-                if (
-                    open_price is None
-                    or not math.isfinite(open_price)
-                    or open_price <= 0
-                ):
-                    continue
-
-                signal_start = get_auto_signal_start(
-                    analysis,
-                    start
-                )
-
-                if signal_start is None:
-                    continue
-
-                # 동일 골든크로스 중복 자동매수 방지
+            with order_db() as conn:
 
                 exists = conn.execute("""
                     SELECT 1
@@ -1408,50 +1431,173 @@ def auto_reserve_signals(rows):
                 if exists:
                     continue
 
-                if datetime.now(KST) >= end:
-                    continue
+                # 동일 캔들 자동매수 확인
 
-                start_key = candle_time_key(start)
-                end_key = candle_time_key(end)
-
-                cursor = conn.execute("""
-                    INSERT INTO buy_reservations (
-                        market,
-                        timeframe,
-                        candle_start,
-                        candle_end,
-                        open_price,
-                        registered_at,
-                        updated_at,
-                        status,
-                        final_change,
-                        error_message,
-                        stop_loss,
-                        source
-                    )
-                    VALUES (
-                        ?, ?, ?, ?, ?, ?, ?,
-                        'pending', NULL, NULL, ?, 'auto'
-                    )
-                    ON CONFLICT (
-                        market,
-                        timeframe,
-                        candle_start
-                    )
-                    DO NOTHING
+                exists = conn.execute("""
+                    SELECT 1
+                    FROM market_buy_requests
+                    WHERE market = ?
+                      AND timeframe = ?
+                      AND candle_start = ?
+                      AND stop_loss_mode = 'auto'
                 """, (
                     market,
                     timeframe,
+                    start_key
+                )).fetchone()
+
+                if exists:
+                    continue
+
+            # =============================================
+            # 자동매수 실행 직전 유의종목 실시간 확인
+            # =============================================
+
+            warning = get_upbit_warning_for_auto_buy(
+                market
+            )
+
+            if warning is not False:
+
+                error_message = (
+                    "유의종목"
+                    if warning is True
+                    else "유의 여부 확인 실패"
+                )
+
+                log.warning(
+                    "자동 시장가 매수 차단 | %s | %s",
+                    market,
+                    error_message
+                )
+
+                continue
+
+            request_id = (
+                f"auto:{market}:{timeframe}:{signal_start}"
+            )
+
+            # =============================================
+            # 자동매수 ON/OFF 및 중복매수 동시 처리 방지
+            # =============================================
+
+            with order_db() as conn:
+
+                conn.execute("BEGIN IMMEDIATE")
+
+                setting = conn.execute("""
+                    SELECT enabled
+                    FROM auto_buy_settings
+                    WHERE id = 1
+                """).fetchone()
+
+                if not setting or not setting["enabled"]:
+                    return
+
+                # 확인 중 캔들이 바뀌었다면 다음 업데이트 대기
+
+                if get_candle_start(
+                    datetime.now(KST),
+                    timeframe
+                ) != start:
+                    continue
+
+                # 동일 골든크로스 재확인
+
+                exists = conn.execute("""
+                    SELECT 1
+                    FROM auto_buy_signals
+                    WHERE market = ?
+                      AND timeframe = ?
+                      AND signal_start = ?
+                """, (
+                    market,
+                    timeframe,
+                    signal_start
+                )).fetchone()
+
+                if exists:
+                    continue
+
+                # 동일 캔들 자동 시장가 매수 재확인
+
+                exists = conn.execute("""
+                    SELECT 1
+                    FROM market_buy_requests
+                    WHERE market = ?
+                      AND timeframe = ?
+                      AND candle_start = ?
+                      AND stop_loss_mode = 'auto'
+                """, (
+                    market,
+                    timeframe,
+                    start_key
+                )).fetchone()
+
+                if exists:
+                    continue
+
+                # 기존 자동 예약매수 전송 이력 중복 방지
+
+                exists = conn.execute("""
+                    SELECT 1
+                    FROM buy_reservations
+                    WHERE market = ?
+                      AND timeframe = ?
+                      AND candle_start = ?
+                      AND source = 'auto'
+                      AND status IN (
+                          'sending',
+                          'sent',
+                          'unknown',
+                          'interrupted'
+                      )
+                """, (
+                    market,
+                    timeframe,
+                    start_key
+                )).fetchone()
+
+                if exists:
+                    continue
+
+                # 시장가 매수 요청 기록 저장
+
+                request_time = kst()
+
+                cursor = conn.execute("""
+                    INSERT OR IGNORE INTO market_buy_requests (
+                        request_id,
+                        market,
+                        timeframe,
+                        candle_start,
+                        stop_loss,
+                        status,
+                        created_at,
+                        updated_at,
+                        error_message,
+                        stop_loss_ready,
+                        stop_loss_mode
+                    )
+                    VALUES (
+                        ?, ?, ?, ?, ?,
+                        'sending', ?, ?, NULL, 1, 'auto'
+                    )
+                """, (
+                    request_id,
+                    market,
+                    timeframe,
                     start_key,
-                    end_key,
-                    open_price,
-                    kst(),
-                    kst(),
-                    AUTO_BUY_STOP_LOSS
+                    AUTO_BUY_STOP_LOSS,
+                    request_time,
+                    request_time
                 ))
 
                 if cursor.rowcount != 1:
                     continue
+
+                # 웹훅 전송 전에 시그널 기록 저장
+                # 서버 재시작 후에도 중복매수 방지
 
                 conn.execute("""
                     INSERT INTO auto_buy_signals (
@@ -1466,14 +1612,50 @@ def auto_reserve_signals(rows):
                     signal_start
                 ))
 
-                log.info(
-                    "자동 예약매수 등록 | %s | %s | "
-                    "마감=%s | 손절률=%s%%",
-                    market,
-                    timeframe,
-                    end_key,
-                    AUTO_BUY_STOP_LOSS
-                )
+            # =============================================
+            # 캔들 마감 대기 없이 즉시 시장가 매수
+            # =============================================
+
+            log.info(
+                "자동 시장가 매수 실행 | %s | %s | "
+                "시그널=%s | 손절률=%s%%",
+                market,
+                timeframe,
+                signal_start,
+                AUTO_BUY_STOP_LOSS
+            )
+
+            status, error_message = send_buy_webhook(
+                market,
+                AUTO_BUY_STOP_LOSS
+            )
+
+            completed_at = kst()
+
+            with order_db() as conn:
+
+                conn.execute("""
+                    UPDATE market_buy_requests
+                    SET status = ?,
+                        updated_at = ?,
+                        error_message = ?
+                    WHERE request_id = ?
+                      AND status = 'sending'
+                """, (
+                    status,
+                    completed_at,
+                    error_message,
+                    request_id
+                ))
+
+            log.info(
+                "자동 시장가 매수 처리 완료 | %s | %s | "
+                "상태=%s | 손절률=%s%%",
+                market,
+                timeframe,
+                status,
+                AUTO_BUY_STOP_LOSS
+            )
 
 
 # =========================================================
@@ -1498,6 +1680,7 @@ def register_buy_reservation(
     )
 
     if datetime.now(KST) >= end:
+
         raise HTTPException(
             status_code=400,
             detail="이미 종료된 캔들입니다. 화면을 새로고침하세요."
@@ -1512,6 +1695,7 @@ def register_buy_reservation(
     )
 
     if candle is None:
+
         raise HTTPException(
             status_code=404,
             detail="현재 진행 캔들을 찾을 수 없습니다. 화면을 새로고침하세요."
@@ -1524,6 +1708,7 @@ def register_buy_reservation(
         or not math.isfinite(open_price)
         or open_price <= 0
     ):
+
         raise HTTPException(
             status_code=400,
             detail="캔들 시가 오류"
@@ -1535,6 +1720,7 @@ def register_buy_reservation(
     with order_db() as conn:
 
         if datetime.now(KST) >= end:
+
             raise HTTPException(
                 status_code=400,
                 detail="캔들이 이미 종료되었습니다."
@@ -1589,6 +1775,7 @@ def register_buy_reservation(
         ))
 
         if cursor.rowcount != 1:
+
             raise HTTPException(
                 status_code=409,
                 detail="이미 예약 또는 처리된 캔들입니다."
@@ -1649,6 +1836,7 @@ def cancel_buy_reservation(
         ))
 
         if cursor.rowcount != 1:
+
             raise HTTPException(
                 status_code=409,
                 detail="취소 가능한 예약이 없거나 이미 전송 처리가 시작되었습니다."
@@ -1683,6 +1871,7 @@ def delete_market_buy_record(
     )
 
     if not request_id or len(request_id) > 128:
+
         raise HTTPException(
             status_code=400,
             detail="매수 기록 식별자 오류"
@@ -1711,6 +1900,7 @@ def delete_market_buy_record(
         ))
 
         if cursor.rowcount != 1:
+
             raise HTTPException(
                 status_code=409,
                 detail="삭제 가능한 시장가 매수 기록이 없습니다."
@@ -1764,6 +1954,7 @@ def delete_reservation_record(
         ))
 
         if cursor.rowcount != 1:
+
             raise HTTPException(
                 status_code=409,
                 detail="삭제 가능한 예약매수 기록이 없습니다."
@@ -1788,6 +1979,7 @@ def delete_reservation_record(
 
 def get_reservation_states():
     with order_db() as conn:
+
         rows = conn.execute("""
             SELECT *
             FROM buy_reservations
@@ -1816,6 +2008,7 @@ def get_pending_reservations():
             SELECT *
             FROM buy_reservations
             WHERE status = 'pending'
+              AND source = 'manual'
               AND candle_end <= ?
             ORDER BY candle_end ASC
         """, (now,)).fetchall()
@@ -1841,8 +2034,8 @@ def get_market_buy_records():
 
 
 # =========================================================
-# 예약매수 실행
-# 자동매수 실행 직전 유의종목 재확인
+# 수동 예약매수 실행
+# 자동 예약매수는 실행하지 않음
 # =========================================================
 
 def execute_buy_reservation(reservation):
@@ -1859,6 +2052,31 @@ def execute_buy_reservation(reservation):
 
     source = reservation.get("source", "manual")
 
+    # 기존 자동 예약매수 실행 차단
+
+    if source == "auto":
+
+        with order_db() as conn:
+
+            conn.execute("""
+                UPDATE buy_reservations
+                SET status = 'cancelled',
+                    updated_at = ?,
+                    error_message = NULL
+                WHERE market = ?
+                  AND timeframe = ?
+                  AND candle_start = ?
+                  AND source = 'auto'
+                  AND status = 'pending'
+            """, (
+                kst(),
+                market,
+                timeframe,
+                start_key
+            ))
+
+        return
+
     if datetime.now(KST) < end + timedelta(
         seconds=RESERVATION_CLOSE_DELAY
     ):
@@ -1873,6 +2091,7 @@ def execute_buy_reservation(reservation):
     if selected_stop_loss is None:
 
         try:
+
             candle = get_order_candle(
                 market,
                 timeframe,
@@ -1917,151 +2136,14 @@ def execute_buy_reservation(reservation):
         stop_loss = final_change
 
     else:
+
         stop_loss = number(selected_stop_loss)
 
-    # =====================================================
-    # 자동 예약매수만 최신 유의종목 여부 확인
-    # DB Lock을 잡기 전에 API 조회
-    # =====================================================
-
-    warning = None
-
-    if (
-        source == "auto"
-        and datetime.now(KST) <= end + timedelta(
-            seconds=AUTO_BUY_MAX_DELAY_SECONDS
-        )
-    ):
-
-        warning = get_upbit_warning_for_auto_buy(
-            market
-        )
-
-    # =====================================================
-    # 예약취소 / 자동매수 OFF / 실행 동시 처리 방지
-    # =====================================================
+    # 예약취소 및 동시 실행 방지
 
     with order_db() as conn:
 
         conn.execute("BEGIN IMMEDIATE")
-
-        if source == "auto":
-
-            setting = conn.execute("""
-                SELECT enabled
-                FROM auto_buy_settings
-                WHERE id = 1
-            """).fetchone()
-
-            # 자동매수 OFF 상태 확인
-
-            if not setting or not setting["enabled"]:
-
-                conn.execute("""
-                    UPDATE buy_reservations
-                    SET status = 'cancelled',
-                        updated_at = ?,
-                        error_message = NULL
-                    WHERE market = ?
-                      AND timeframe = ?
-                      AND candle_start = ?
-                      AND status = 'pending'
-                      AND source = 'auto'
-                      AND registered_at = ?
-                """, (
-                    kst(),
-                    market,
-                    timeframe,
-                    start_key,
-                    reservation["registered_at"]
-                ))
-
-                return
-
-            # 오래된 자동 예약매수 실행 금지
-
-            if datetime.now(KST) > end + timedelta(
-                seconds=AUTO_BUY_MAX_DELAY_SECONDS
-            ):
-
-                conn.execute("""
-                    UPDATE buy_reservations
-                    SET status = 'failed',
-                        updated_at = ?,
-                        error_message = ?
-                    WHERE market = ?
-                      AND timeframe = ?
-                      AND candle_start = ?
-                      AND status = 'pending'
-                      AND source = 'auto'
-                      AND registered_at = ?
-                """, (
-                    kst(),
-                    "자동매수 허용시간 초과: 매수 미전송",
-                    market,
-                    timeframe,
-                    start_key,
-                    reservation["registered_at"]
-                ))
-
-                log.warning(
-                    "자동 예약매수 시간 초과 | %s | %s",
-                    market,
-                    timeframe
-                )
-
-                return
-
-            # =============================================
-            # 유의종목 또는 유의 여부 확인 실패
-            # 자동매수 미전송 처리
-            # 시장경보는 매수 가능
-            # =============================================
-
-            if warning is not False:
-
-                if warning is True:
-
-                    error_message = (
-                        "유의종목: 자동매수 미전송"
-                    )
-
-                else:
-
-                    error_message = (
-                        "유의종목 여부 확인 실패: 자동매수 미전송"
-                    )
-
-                conn.execute("""
-                    UPDATE buy_reservations
-                    SET status = 'failed',
-                        updated_at = ?,
-                        error_message = ?
-                    WHERE market = ?
-                      AND timeframe = ?
-                      AND candle_start = ?
-                      AND status = 'pending'
-                      AND source = 'auto'
-                      AND registered_at = ?
-                """, (
-                    kst(),
-                    error_message,
-                    market,
-                    timeframe,
-                    start_key,
-                    reservation["registered_at"]
-                ))
-
-                log.warning(
-                    "자동 예약매수 차단 | %s | %s | %s",
-                    market,
-                    timeframe,
-                    error_message
-                )
-
-                return
-
-        # 기존 전송 상태 처리
 
         cursor = conn.execute("""
             UPDATE buy_reservations
@@ -2091,8 +2173,7 @@ def execute_buy_reservation(reservation):
             return
 
     log.info(
-        "%s 예약매수 실행 | %s | %s | 손절률=%s%%",
-        "자동" if source == "auto" else "수동",
+        "수동 예약매수 실행 | %s | %s | 손절률=%s%%",
         market,
         timeframe,
         stop_loss
@@ -2147,15 +2228,16 @@ def execute_buy_reservation(reservation):
 
 
 # =========================================================
-# 예약매수 감시 스레드
+# 수동 예약매수 감시 스레드
 # =========================================================
 
 def reservation_worker():
-    log.info("예약매수 감시 시작")
+    log.info("수동 예약매수 감시 시작")
 
     while True:
 
         try:
+
             if (
                 USE_BUY_WEBHOOK == "Y"
                 and USE_UPBIT == "Y"
@@ -2165,18 +2247,22 @@ def reservation_worker():
                 reservations = get_pending_reservations()
 
                 for reservation in reservations:
+
                     try:
+
                         execute_buy_reservation(
                             reservation
                         )
 
                     except Exception as e:
+
                         log.exception(
                             "예약매수 실행 오류: %s",
                             e
                         )
 
         except Exception as e:
+
             log.exception(
                 "예약매수 감시 오류: %s",
                 e
@@ -2197,6 +2283,7 @@ def create_market_buy_request(
     stop_loss
 ):
     if not request_id or len(request_id) > 128:
+
         raise HTTPException(
             status_code=400,
             detail="주문 요청 식별자 오류"
@@ -2235,6 +2322,7 @@ def create_market_buy_request(
         ))
 
         if cursor.rowcount != 1:
+
             raise HTTPException(
                 status_code=409,
                 detail="이미 처리 중이거나 처리된 매수 요청입니다."
@@ -2273,7 +2361,7 @@ def fail_market_buy_request(request_id, error_message):
 
 
 # =========================================================
-# 시장가 매수 실행
+# 수동 시장가 매수 실행
 # 수동매수 유의종목 제한 없음
 # =========================================================
 
@@ -2305,6 +2393,7 @@ def execute_market_buy(
     )
 
     try:
+
         validate_buy_market(
             market,
             timeframe
@@ -2334,6 +2423,7 @@ def execute_market_buy(
         ))
 
         if cursor.rowcount != 1:
+
             raise HTTPException(
                 status_code=409,
                 detail="매수 요청 상태가 변경되었습니다. 매수 미전송"
@@ -2378,6 +2468,7 @@ def execute_market_buy(
     )
 
     if status != "sent":
+
         raise HTTPException(
             status_code=400,
             detail=error_message or "매수 미전송"
@@ -2422,12 +2513,14 @@ def buy_action(
     x_order_action: str = Header(default="")
 ):
     if x_order_action != "1":
+
         raise HTTPException(
             status_code=403,
             detail="허용되지 않은 주문 요청입니다."
         )
 
     if not data.market.startswith("KRW-"):
+
         raise HTTPException(
             status_code=400,
             detail="업비트 KRW 종목만 가능합니다."
@@ -2459,6 +2552,7 @@ def buy_action(
         )
 
     if USE_BUY_WEBHOOK != "Y" or USE_UPBIT != "Y":
+
         raise HTTPException(
             status_code=403,
             detail="매수 기능이 비활성화되어 있습니다."
@@ -2490,7 +2584,7 @@ def buy_action(
 
 
 # =========================================================
-# 자동 예약매수 ON / OFF API
+# 자동 시장가 매수 ON / OFF API
 # =========================================================
 
 @app.post("/auto_buy_toggle")
@@ -2500,12 +2594,14 @@ def auto_buy_toggle(
     x_order_action: str = Header(default="")
 ):
     if x_order_action != "1":
+
         raise HTTPException(
             status_code=403,
             detail="허용되지 않은 요청입니다."
         )
 
     if data.enabled not in (0, 1):
+
         raise HTTPException(
             status_code=400,
             detail="자동매수 ON/OFF 설정 오류"
@@ -2515,6 +2611,7 @@ def auto_buy_toggle(
         USE_BUY_WEBHOOK != "Y"
         or USE_UPBIT != "Y"
     ):
+
         raise HTTPException(
             status_code=403,
             detail="매수 기능이 비활성화되어 있습니다."
@@ -2595,6 +2692,7 @@ def get_upbit_markets():
         for x in data:
 
             try:
+
                 market = x["market"]
 
                 result.append({
@@ -2663,10 +2761,7 @@ def get_upbit_candles(
         if to is not None:
             params["to"] = to
 
-        data = api_json(
-            endpoint,
-            params
-        )
+        data = api_json(endpoint, params)
 
         if not isinstance(data, list) or not data:
             break
@@ -2674,6 +2769,7 @@ def get_upbit_candles(
         for x in data:
 
             try:
+
                 rows.append({
                     "datetime": datetime.strptime(
                         x["candle_date_time_kst"],
@@ -2812,10 +2908,12 @@ def calculate_volume_periods(df, strict=False):
             continue
 
         if strict:
+
             if (
                 len(selected) != 24
                 or selected["trade_value"].isna().any()
             ):
+
                 log.warning(
                     "거래대금 데이터 부족: %s",
                     key
@@ -3160,6 +3258,7 @@ def get_candle_patterns(previous, current):
         return []
 
     try:
+
         o, h, l, c = [
             float(current[key])
             for key in (
@@ -3184,6 +3283,7 @@ def get_candle_patterns(previous, current):
     patterns = []
 
     if ratio <= 0.10:
+
         patterns.append(
             "양수도지" if c >= o else "음수도지"
         )
@@ -3571,6 +3671,7 @@ def analyze_daily_change(market, price):
     result["change"] = periods[-1]["change"]
 
     try:
+
         result.update(
             calculate_volume_from_1h_candles(
                 market
@@ -3709,6 +3810,7 @@ def get_signal_condition_checks(
         alignment = None
 
     else:
+
         alignment = check_ema_alignment_values(
             enabled_emas
         )
@@ -3873,6 +3975,7 @@ def update_upbit():
         price = item["current_price"]
 
         try:
+
             daily = analyze_daily_change(
                 market,
                 price
@@ -3897,6 +4000,7 @@ def update_upbit():
         for timeframe in active_timeframes:
 
             try:
+
                 analyses[timeframe] = analyze_signal_candles(
                     market,
                     price,
@@ -3981,9 +4085,11 @@ def update_upbit():
     )
 
     # 유의종목도 SIGNAL 화면에는 정상 표시
-    # 자동 예약매수 등록 함수에서만 제외
+    # 자동매수 실행에서만 제외
+    # SIGNAL 조건 충족 시 종가 대기 없이 시장가 매수
 
     try:
+
         auto_reserve_signals(
             latest_signal_data
         )
@@ -3991,7 +4097,7 @@ def update_upbit():
     except Exception as e:
 
         log.exception(
-            "자동 예약매수 등록 오류: %s",
+            "자동 시장가 매수 오류: %s",
             e
         )
 
@@ -4037,6 +4143,7 @@ def okx_candles(
     for x in data.get("data", []):
 
         try:
+
             rows.append({
 
                 "datetime": pd.to_datetime(
@@ -4083,6 +4190,7 @@ def okx_price():
     )
 
     try:
+
         if data.get("code") == "0":
 
             return float(
@@ -4279,6 +4387,7 @@ def update_okx_btc():
     for timeframe in get_active_timeframes():
 
         try:
+
             df = get_okx_btc_timeframe(
                 timeframe
             )
@@ -4421,6 +4530,7 @@ def alignment_badge(row, candle=False):
     )
 
     try:
+
         count = int(
             row.get("ema_alignment_count", 0)
         )
@@ -4526,6 +4636,7 @@ def coin_subline_html(row):
 
 def candle_icon_html(candle):
     try:
+
         o, h, l, c = [
             float(candle[key])
             for key in (
@@ -4559,10 +4670,12 @@ def candle_icon_html(candle):
     candle_range = h - l
 
     if candle_range == 0:
+
         top = 12
         height = 3
 
     else:
+
         top = (
             (h - max(o, c))
             / candle_range * 27
@@ -4669,7 +4782,7 @@ def buy_button_attributes(
 
 
 # =========================================================
-# 자동 예약매수 제어판
+# 자동 시장가 매수 제어판
 # =========================================================
 
 def auto_buy_panel():
@@ -4698,13 +4811,18 @@ def auto_buy_panel():
     )
 
     if enabled and available:
-        description = "SIGNAL 감시 중 · 종가매수"
+
+        description = (
+            "SIGNAL 감시 중 · 즉시 시장가 매수"
+        )
 
     elif enabled:
+
         description = "설정 ON · 매수 기능 비활성화"
 
     else:
-        description = "자동 예약매수 중지"
+
+        description = "자동 시장가 매수 중지"
 
     active = ", ".join(
         get_timeframe_label(tf)
@@ -4729,7 +4847,7 @@ def auto_buy_panel():
         <div class="auto-buy-header">
 
             <div class="auto-buy-title">
-                자동 예약매수
+                자동 시장가 매수
                 <span class="auto-timeframe">{active}봉</span>
             </div>
 
@@ -4750,9 +4868,9 @@ def auto_buy_panel():
             </div>
 
             <div class="auto-stat">
-                <span>예약대기</span>
+                <span>전송중</span>
                 <strong class="yellow">
-                    {info["pending"]}건
+                    {info["sending"]}건
                 </strong>
             </div>
 
@@ -4790,7 +4908,7 @@ def auto_buy_panel():
         <div class="auto-buy-description">
             <span>{description}</span>
             <span>
-                {UPDATE_MINUTES}분 감시 · 전송중 {info["sending"]}건
+                {UPDATE_MINUTES}분 감시 · 미전송 {info["failed"]}건
             </span>
         </div>
 
@@ -5117,10 +5235,7 @@ def last_three_pattern_html(
         </div>
         """)
 
-    count = max(
-        1,
-        len(candles)
-    )
+    count = max(1, len(candles))
 
     return (
         '<div class="three-candle-list" '
@@ -5133,6 +5248,7 @@ def last_three_pattern_html(
 
 # =========================================================
 # 시장가 매수 전체 기록
+# 자동 / 수동 시장가 매수 구분
 # =========================================================
 
 def market_buy_section(market_buy_records):
@@ -5152,6 +5268,11 @@ def market_buy_section(market_buy_records):
 
     completed_count = sum(
         row["status"] == "sent"
+        for row in market_buy_records
+    )
+
+    auto_count = sum(
+        row.get("stop_loss_mode") == "auto"
         for row in market_buy_records
     )
 
@@ -5179,8 +5300,21 @@ def market_buy_section(market_buy_records):
             else None
         )
 
+        automatic = (
+            row.get("stop_loss_mode") == "auto"
+        )
+
         manual = (
-            row.get("stop_loss_mode") == "manual"
+            row.get("stop_loss_mode")
+            in ("manual", "auto")
+        )
+
+        source_badge = (
+            '<span class="auto-source-badge">자동</span>'
+
+            if automatic else
+
+            '<span class="manual-source-badge">수동</span>'
         )
 
         stop_label = (
@@ -5283,6 +5417,9 @@ def market_buy_section(market_buy_records):
                 "buy-failed-badge"
             )
 
+        if automatic:
+            item_css += " auto-reservation-item"
+
         delete_html = ""
 
         if status in ("sent", "failed"):
@@ -5329,9 +5466,7 @@ def market_buy_section(market_buy_records):
                         {html.escape(market.replace("KRW-", ""))}
                     </strong>
 
-                    <span class="manual-source-badge">
-                        수동
-                    </span>
+                    {source_badge}
 
                     <span>
                         {get_timeframe_label(timeframe)}
@@ -5379,6 +5514,10 @@ def market_buy_section(market_buy_records):
 
                 <span class="heading-count">
                     전체 {len(market_buy_records)}
+                </span>
+
+                <span class="heading-count auto-count">
+                    자동 {auto_count}
                 </span>
 
                 <span class="heading-count">
@@ -6344,7 +6483,7 @@ def ranking_section(reservation_states=None):
 
 # =========================================================
 # 컴팩트 대시보드 CSS
-# 기존 디자인 유지 / CSS 줄바꿈 간소화
+# 기존 디자인 유지
 # =========================================================
 
 CSS = """
@@ -6565,7 +6704,7 @@ section {margin-bottom:6px;}
 }
 
 
-/* 자동 예약매수 */
+/* 자동 시장가 매수 */
 
 .auto-buy-panel {
     padding:7px;
@@ -8176,7 +8315,7 @@ async function postOrderAction(url, payload) {
 
 
 // ========================================================
-// 자동 예약매수 ON / OFF
+// 자동 시장가 매수 ON / OFF
 // ========================================================
 
 async function toggleAutoBuy(button) {
@@ -8193,11 +8332,13 @@ async function toggleAutoBuy(button) {
 
         const message =
 
-            "SIGNAL 자동 예약매수를 시작하시겠습니까?\n\n" +
+            "SIGNAL 자동 시장가 매수를 시작하시겠습니까?\n\n" +
 
             "손절률: __AUTO_BUY_STOP_LOSS__%\n" +
 
-            "매수방식: 캔들 종가 마감 후 매수\n" +
+            "매수방식: SIGNAL 조건 충족 시 즉시 시장가 매수\n" +
+
+            "종가 마감 대기 없음\n" +
 
             "유의종목: 자동매수 제외\n" +
 
@@ -8205,7 +8346,7 @@ async function toggleAutoBuy(button) {
 
             "유의 여부 확인 실패: 자동매수 차단\n" +
 
-            "동일 시그널 중복 자동매수 방지\n\n" +
+            "동일 시그널 및 동일 캔들 중복 자동매수 방지\n\n" +
 
             "ON 상태는 서버 재시작 후에도 유지됩니다.";
 
@@ -8215,6 +8356,7 @@ async function toggleAutoBuy(button) {
     }
 
     // OFF는 확인창 없이 즉시 실행
+    // 이미 전송 처리에 들어간 주문은 취소하지 않음
 
     orderProcessing = true;
 
@@ -8713,7 +8855,7 @@ def dashboard(
 
     if USE_UPBIT == "Y":
 
-        # 2. 자동 예약매수 제어판
+        # 2. 자동 시장가 매수 제어판
 
         content += auto_buy_panel()
 
@@ -8729,13 +8871,13 @@ def dashboard(
             </div>
             """
 
-        # 3. 시장가 매수 기록
+        # 3. 자동 / 수동 시장가 매수 기록
 
         content += market_buy_section(
             market_buy_records
         )
 
-        # 4. 자동 / 수동 예약매수 관리
+        # 4. 수동 예약매수 및 기존 예약 기록 관리
 
         content += reservation_section(
             reservation_states
@@ -8813,6 +8955,7 @@ def scheduler():
     while True:
 
         try:
+
             schedule.run_pending()
 
         except Exception as e:
@@ -8833,6 +8976,7 @@ def scheduler():
 def startup():
 
     # 기존 DB 유지 및 신규 필드 자동 추가
+    # 기존 자동 예약대기 취소
 
     init_order_db()
 
@@ -8961,11 +9105,11 @@ def startup():
         RESERVATION_CLOSE_DELAY
     )
 
-    log.info("수동 매수 손절률 직접 선택: 1~10%%")
+    log.info("수동 매수 손절률 직접 선택: 1~10%")
 
     log.info("시장가 매수: 선택 손절률로 즉시 웹훅 전송")
 
-    log.info("예약매수: 선택 손절률 저장 후 캔들 마감에 전송")
+    log.info("수동 예약매수: 선택 손절률 저장 후 캔들 마감에 전송")
 
     log.info("신규 매수: 캔들 변동률 무관")
 
@@ -9006,45 +9150,55 @@ def startup():
     log.info("자동 초기화 및 자동 삭제 기능 없음")
 
     # =====================================================
-    # 자동 예약매수 설정 로그
+    # 자동 시장가 매수 설정 로그
     # =====================================================
 
     log.info(
-        "자동 예약매수 | 상태=%s | 손절률=%s%%",
+        "자동 시장가 매수 | 상태=%s | 손절률=%s%%",
         "ON" if auto_info["enabled"] else "OFF",
         AUTO_BUY_STOP_LOSS
     )
 
-    log.info("자동 예약매수 | SIGNAL 종목 종가 매수")
-
-    log.info("자동 예약매수 | 동일 골든크로스 중복 방지")
-
-    log.info("자동 예약매수 | ON/OFF DB 저장 및 재시작 후 유지")
-
-    log.info("자동 예약매수 | OFF 시 자동 예약대기만 취소")
-
-    log.info("자동 예약매수 | 수동 예약은 영향 없음")
-
     log.info(
-        "자동 예약매수 | 마감 후 %s초 초과 시 미전송",
-        AUTO_BUY_MAX_DELAY_SECONDS
+        "자동 시장가 매수 | SIGNAL 조건 충족 시 즉시 매수"
     )
 
     log.info(
-        "자동 예약매수 | 등록 후 시그널 이탈 여부와 무관하게 예약 유지"
+        "자동 시장가 매수 | %s분마다 조건 검사",
+        UPDATE_MINUTES
     )
+
+    log.info("자동매수 | 종가 마감 대기 없음")
+
+    log.info("자동매수 | 동일 골든크로스 중복 방지")
+
+    log.info("자동매수 | 동일 캔들 중복 방지")
+
+    log.info("자동매수 | ON/OFF DB 저장 및 재시작 후 유지")
+
+    log.info("자동매수 | OFF 시 신규 자동매수 중단")
+
+    log.info("자동매수 | 전송 중인 주문은 취소하지 않음")
+
+    log.info("자동매수 | 수동 예약은 영향 없음")
+
+    log.info("자동매수 | 기존 자동 예약대기 취소")
+
+    log.info("자동매수 | 기존 중복매수 방지 기록 유지")
+
+    log.info("자동매수 | 시장가 매수 기록에 자동 표시")
 
     # =====================================================
     # 유의종목 자동매수 차단 로그
     # =====================================================
 
-    log.info("자동 예약매수 | 유의종목 제외")
+    log.info("자동매수 | 유의종목 제외")
 
-    log.info("자동 예약매수 | 시장경보 종목 매수 허용")
+    log.info("자동매수 | 시장경보 종목 매수 허용")
 
-    log.info("자동 예약매수 | 웹훅 전송 직전 유의종목 재확인")
+    log.info("자동매수 | 웹훅 전송 직전 유의종목 재확인")
 
-    log.info("자동 예약매수 | 유의종목 여부 확인 실패 시 미전송")
+    log.info("자동매수 | 유의종목 여부 확인 실패 시 미전송")
 
     log.info("수동매수 | 유의종목 및 시장경보 제한 변경 없음")
 
@@ -9079,7 +9233,7 @@ def startup():
         daemon=True
     ).start()
 
-    # 예약매수 감시 실행
+    # 수동 예약매수 감시 실행
 
     threading.Thread(
         target=reservation_worker,
