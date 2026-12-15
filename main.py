@@ -71,6 +71,7 @@ AUTO_BUY_DEFAULT = 0
 AUTO_BUY_STOP_LOSS = 10
 
 # SIGNAL 조건 충족 시 즉시 시장가 매수
+# 동시 조건 충족 시 24시간 거래대금 높은 순서로 매수
 # 일반 종목: 매수 가능
 # 시장경보: 매수 가능
 # 유의종목: 매수 차단
@@ -1329,7 +1330,17 @@ def auto_reserve_signals(rows):
     if not get_auto_buy_info()["enabled"]:
         return
 
-    for row in rows:
+    # =====================================================
+    # 자동매수 우선순위
+    # 동일 업데이트 내 조건 충족 종목은
+    # 24시간 거래대금 높은 순서대로 시장가 매수
+    # =====================================================
+
+    for row in sorted(
+        rows,
+        key=lambda x: x["volume_24h"],
+        reverse=True
+    ):
 
         if not row.get("signal_pass"):
             continue
@@ -9169,6 +9180,8 @@ def startup():
     )
 
     log.info("자동매수 | 종가 마감 대기 없음")
+
+    log.info("자동매수 | 동시 SIGNAL 발생 시 24시간 거래대금 높은 순서로 매수")
 
     log.info("자동매수 | 동일 골든크로스 중복 방지")
 
