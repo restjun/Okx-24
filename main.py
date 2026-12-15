@@ -70,14 +70,20 @@ MAX_RETRIES = 20
 AUTO_BUY_DEFAULT = 0
 AUTO_BUY_STOP_LOSS = 10
 
-# SIGNAL 조건 충족 시 즉시 시장가 매수
+AUTO_BUY_EMA_FAST = 1
+AUTO_BUY_EMA_SLOW = 10
+
+# 마지막 진행 캔들 EMA1 > EMA10 신규 전환 시 매수
+# 최초 검색 시 이미 정배열이면 매수하지 않음
+# 서버 재시작 시 최초 상태만 저장
+# TOP 신규 진입 종목 최초 상태만 저장
+# 기존 SIGNAL 조건 동시 충족 필요
 # 동시 조건 충족 시 24시간 거래대금 높은 순서로 매수
 # 일반 종목: 매수 가능
 # 시장경보: 매수 가능
 # 유의종목: 매수 차단
 # 유의종목 + 시장경보: 매수 차단
 # 유의 여부 확인 실패: 자동매수 차단
-# 동일 골든크로스 중복 자동매수 방지
 # 동일 캔들 중복 자동매수 방지
 # 수동매수는 기존 기능 유지
 
@@ -186,7 +192,7 @@ ALIGNMENT_SIGNAL_MAX_CANDLES = 400
 EMA_CROSS_FAST_PERIODS = [1]
 EMA_CROSS_SLOW_PERIODS = [50]
 
-DISPLAY_CANDLE_COUNT = 1
+DISPLAY_CANDLE_COUNT = 6
 
 CONSECUTIVE_CANDLE_MIN = 3
 CONSECUTIVE_BULLISH_MIN = 2
@@ -237,6 +243,16 @@ latest_btc_volume_data = {
     "volume_prev_day": None,
     "volume_24h": None
 }
+
+
+# =========================================================
+# 자동매수 EMA 감시 상태
+# =========================================================
+
+auto_buy_ema_states = {}
+auto_buy_generation = 0
+
+auto_buy_state_lock = threading.Lock()
 
 
 # =========================================================
@@ -797,7 +813,6 @@ def init_order_db():
         # 자동 예약매수 폐지
         # 기존 자동 예약대기만 취소
         # 수동 예약 및 완료 기록은 유지
-        # 기존 시그널 중복매수 방지 기록도 유지
 
         cursor = conn.execute("""
             UPDATE buy_reservations
@@ -1191,8 +1206,6 @@ def send_buy_webhook(market, stop_loss):
         stop_loss
     )
 
-    # 실제 체결 확인이 아닌 전송 시도 완료 기준
-
     return "sent", None
 
 
@@ -1236,33 +1249,56 @@ def get_auto_buy_info():
 # =========================================================
 
 def set_auto_buy_enabled(enabled):
+    global auto_buy_generation
+
     cancelled = 0
 
-    with order_db() as conn:
+    with auto_buy_state_lock:
 
-        conn.execute("BEGIN IMMEDIATE")
+        with order_db() as conn:
 
-        conn.execute("""
-            UPDATE auto_buy_settings
-            SET enabled = ?
-            WHERE id = 1
-        """, (int(enabled),))
+            conn.execute("BEGIN IMMEDIATE")
 
-        if not enabled:
+            previous = conn.execute("""
+                SELECT enabled
+                FROM auto_buy_settings
+                WHERE id = 1
+            """).fetchone()
 
-            # 기존 자동 예약대기가 존재할 경우 취소
-            # 수동 예약은 영향 없음
+            previous_enabled = bool(
+                previous and previous["enabled"]
+            )
 
-            cursor = conn.execute("""
-                UPDATE buy_reservations
-                SET status = 'cancelled',
-                    updated_at = ?,
-                    error_message = NULL
-                WHERE source = 'auto'
-                  AND status = 'pending'
-            """, (kst(),))
+            conn.execute("""
+                UPDATE auto_buy_settings
+                SET enabled = ?
+                WHERE id = 1
+            """, (int(enabled),))
 
-            cancelled = cursor.rowcount
+            if not enabled:
+
+                cursor = conn.execute("""
+                    UPDATE buy_reservations
+                    SET status = 'cancelled',
+                        updated_at = ?,
+                        error_message = NULL
+                    WHERE source = 'auto'
+                      AND status = 'pending'
+                """, (kst(),))
+
+                cancelled = cursor.rowcount
+
+        # ON/OFF 변경 시 EMA 감시 상태 초기화
+        # 최초 검색에서는 기존 정배열 매수 금지
+
+        if previous_enabled != enabled:
+
+            auto_buy_ema_states.clear()
+            auto_buy_generation += 1
+
+            log.info(
+                "자동매수 EMA 감시 상태 초기화"
+            )
 
     log.info(
         "자동 시장가 매수 | %s | 기존 자동예약 취소=%s",
@@ -1283,36 +1319,168 @@ def set_auto_buy_enabled(enabled):
 
 
 # =========================================================
-# 자동매수 시그널 식별
+# 자동매수 EMA1 / EMA10 상태 감시
 # =========================================================
 
-def get_auto_signal_start(analysis, current_start):
-    candles = analysis.get(
-        "last_three_patterns"
-    ) or []
+def get_auto_buy_crosses(rows):
 
-    if USE_SIGNAL_EMA_BEARISH_BULLISH != "Y":
-        return candle_time_key(current_start)
+    with auto_buy_state_lock:
 
-    for candle in reversed(candles):
+        generation = auto_buy_generation
 
-        if any(
-            candle.get(
-                f"ema_golden_cross_{fast}_{slow}"
-            ) is True
-            for fast, slow in get_ema_pairs()
-        ):
-            return candle_time_key(candle["start"])
+        if not get_auto_buy_info()["enabled"]:
 
-    return None
+            auto_buy_ema_states.clear()
+
+            return set(), generation
+
+        previous_states = dict(
+            auto_buy_ema_states
+        )
+
+        current_states = {}
+
+        new_crosses = set()
+
+        now = datetime.now(KST)
+
+        active_timeframes = get_active_timeframes()
+
+        # SIGNAL 종목뿐 아니라 TOP 전체 종목 감시
+        # 최초 검색 시에는 현재 상태만 저장
+
+        for row in rows:
+
+            market = row["market"]
+
+            for timeframe in active_timeframes:
+
+                start = get_candle_start(
+                    now,
+                    timeframe
+                )
+
+                start_key = candle_time_key(start)
+
+                analysis = row.get(
+                    "timeframe_analyses", {}
+                ).get(timeframe, {})
+
+                candles = analysis.get(
+                    "last_three_patterns"
+                ) or []
+
+                if not candles:
+                    continue
+
+                current = candles[-1]
+
+                # 반드시 마지막 진행 캔들이어야 함
+
+                if current["start"] != start:
+                    continue
+
+                above = current.get(
+                    "auto_buy_ema_above"
+                )
+
+                if type(above) is not bool:
+                    continue
+
+                key = (market, timeframe)
+
+                previous = previous_states.get(key)
+
+                current_states[key] = {
+                    "candle_start": start_key,
+                    "above": above
+                }
+
+                # 최초 검색은 매수하지 않고 상태만 저장
+
+                if previous is None:
+
+                    log.info(
+                        "자동매수 최초 감시 | %s | %s | EMA%s/%s=%s",
+                        market,
+                        timeframe,
+                        AUTO_BUY_EMA_FAST,
+                        AUTO_BUY_EMA_SLOW,
+                        "정배열" if above else "미정배열"
+                    )
+
+                    continue
+
+                # 이전 검색 미정배열 → 현재 검색 정배열
+
+                if previous["above"] is not False:
+                    continue
+
+                if above is not True:
+                    continue
+
+                # 캔들이 변경되었을 경우
+                # 이전 확정봉이 이미 정배열이면 과거 돌파로 판단
+
+                if previous["candle_start"] != start_key:
+
+                    if len(candles) < 2:
+                        continue
+
+                    previous_candle = candles[-2]
+
+                    if (
+                        candle_time_key(
+                            previous_candle["start"]
+                        ) != previous["candle_start"]
+                    ):
+                        continue
+
+                    if previous_candle["end"] != start:
+                        continue
+
+                    if previous_candle.get(
+                        "auto_buy_ema_above"
+                    ) is not False:
+                        continue
+
+                new_crosses.add(
+                    (
+                        market,
+                        timeframe,
+                        start_key
+                    )
+                )
+
+                log.info(
+                    "자동매수 신규 EMA 정배열 | %s | %s | "
+                    "EMA%s > EMA%s | 캔들=%s",
+                    market,
+                    timeframe,
+                    AUTO_BUY_EMA_FAST,
+                    AUTO_BUY_EMA_SLOW,
+                    start_key
+                )
+
+        # TOP 순위 이탈 및 데이터 조회 실패 종목 제거
+        # 재진입 시 최초 검색으로 처리
+
+        auto_buy_ema_states.clear()
+
+        auto_buy_ema_states.update(
+            current_states
+        )
+
+        return new_crosses, generation
 
 
 # =========================================================
 # SIGNAL 조건 충족 시 자동 시장가 매수
-# 기존 함수명 유지
+# EMA1 / EMA10 신규 정배열 전환 조건
 # =========================================================
 
 def auto_reserve_signals(rows):
+
     if (
         USE_BUY_WEBHOOK != "Y"
         or USE_UPBIT != "Y"
@@ -1327,14 +1495,14 @@ def auto_reserve_signals(rows):
         log.error("자동매수 손절률 설정 오류")
         return
 
-    if not get_auto_buy_info()["enabled"]:
+    new_crosses, generation = (
+        get_auto_buy_crosses(rows)
+    )
+
+    if not new_crosses:
         return
 
-    # =====================================================
-    # 자동매수 우선순위
-    # 동일 업데이트 내 조건 충족 종목은
-    # 24시간 거래대금 높은 순서대로 시장가 매수
-    # =====================================================
+    # 동일 업데이트 내 거래대금 높은 종목 우선
 
     for row in sorted(
         rows,
@@ -1342,17 +1510,19 @@ def auto_reserve_signals(rows):
         reverse=True
     ):
 
+        # 기존 SIGNAL 조건도 동시에 충족해야 매수
+
         if not row.get("signal_pass"):
             continue
 
         market = row["market"]
 
-        # 유의종목 자동매수 제외
-        # 시장경보 종목은 매수 허용
-
         market_status = row.get(
             "market_status"
         ) or []
+
+        # 유의종목 제외
+        # 시장경보 종목 허용
 
         if "유의" in market_status:
 
@@ -1382,6 +1552,17 @@ def auto_reserve_signals(rows):
 
             start_key = candle_time_key(start)
 
+            # 마지막 진행 캔들에서 신규 정배열이
+            # 발생한 종목만 자동매수
+
+            if (
+                market,
+                timeframe,
+                start_key
+            ) not in new_crosses:
+
+                continue
+
             analysis = row.get(
                 "timeframe_analyses", {}
             ).get(timeframe, {})
@@ -1402,6 +1583,11 @@ def auto_reserve_signals(rows):
             if current_candle is None:
                 continue
 
+            if current_candle.get(
+                "auto_buy_ema_above"
+            ) is not True:
+                continue
+
             open_price = number(
                 current_candle.get("open")
             )
@@ -1413,16 +1599,13 @@ def auto_reserve_signals(rows):
             ):
                 continue
 
-            signal_start = get_auto_signal_start(
-                analysis,
-                start
-            )
+            # 자동매수 시그널은 신규 돌파가 발생한
+            # 현재 캔들 시간으로 기록
 
-            if signal_start is None:
-                continue
+            signal_start = start_key
 
             # =============================================
-            # 동일 골든크로스 중복매수 확인
+            # 동일 시그널 및 동일 캔들 중복매수 확인
             # =============================================
 
             with order_db() as conn:
@@ -1441,8 +1624,6 @@ def auto_reserve_signals(rows):
 
                 if exists:
                     continue
-
-                # 동일 캔들 자동매수 확인
 
                 exists = conn.execute("""
                     SELECT 1
@@ -1492,7 +1673,12 @@ def auto_reserve_signals(rows):
             # 자동매수 ON/OFF 및 중복매수 동시 처리 방지
             # =============================================
 
-            with order_db() as conn:
+            with auto_buy_state_lock, order_db() as conn:
+
+                # 감시 중 ON/OFF 변경 시 기존 신규신호 폐기
+
+                if generation != auto_buy_generation:
+                    return
 
                 conn.execute("BEGIN IMMEDIATE")
 
@@ -1505,7 +1691,7 @@ def auto_reserve_signals(rows):
                 if not setting or not setting["enabled"]:
                     return
 
-                # 확인 중 캔들이 바뀌었다면 다음 업데이트 대기
+                # 확인 중 캔들이 변경되면 매수하지 않음
 
                 if get_candle_start(
                     datetime.now(KST),
@@ -1513,7 +1699,7 @@ def auto_reserve_signals(rows):
                 ) != start:
                     continue
 
-                # 동일 골든크로스 재확인
+                # 동일 신규 정배열 신호 재확인
 
                 exists = conn.execute("""
                     SELECT 1
@@ -1572,8 +1758,6 @@ def auto_reserve_signals(rows):
                 if exists:
                     continue
 
-                # 시장가 매수 요청 기록 저장
-
                 request_time = kst()
 
                 cursor = conn.execute("""
@@ -1607,9 +1791,6 @@ def auto_reserve_signals(rows):
                 if cursor.rowcount != 1:
                     continue
 
-                # 웹훅 전송 전에 시그널 기록 저장
-                # 서버 재시작 후에도 중복매수 방지
-
                 conn.execute("""
                     INSERT INTO auto_buy_signals (
                         market,
@@ -1624,15 +1805,18 @@ def auto_reserve_signals(rows):
                 ))
 
             # =============================================
-            # 캔들 마감 대기 없이 즉시 시장가 매수
+            # 신규 정배열 발생 시 즉시 시장가 매수
             # =============================================
 
             log.info(
                 "자동 시장가 매수 실행 | %s | %s | "
-                "시그널=%s | 손절률=%s%%",
+                "EMA%s>%s 신규 정배열 | "
+                "거래대금=%s | 손절률=%s%%",
                 market,
                 timeframe,
-                signal_start,
+                AUTO_BUY_EMA_FAST,
+                AUTO_BUY_EMA_SLOW,
+                row["volume_24h"],
                 AUTO_BUY_STOP_LOSS
             )
 
@@ -2063,8 +2247,6 @@ def execute_buy_reservation(reservation):
 
     source = reservation.get("source", "manual")
 
-    # 기존 자동 예약매수 실행 차단
-
     if source == "auto":
 
         with order_db() as conn:
@@ -2096,8 +2278,6 @@ def execute_buy_reservation(reservation):
     selected_stop_loss = reservation.get("stop_loss")
 
     final_change = None
-
-    # 기존 종가 변동률 방식 예약 유지
 
     if selected_stop_loss is None:
 
@@ -2149,8 +2329,6 @@ def execute_buy_reservation(reservation):
     else:
 
         stop_loss = number(selected_stop_loss)
-
-    # 예약취소 및 동시 실행 방지
 
     with order_db() as conn:
 
@@ -3062,6 +3240,48 @@ def calculate_ema(close_series, period):
 
 
 # =========================================================
+# 자동매수 전용 EMA1 / EMA10 상태 계산
+# 기존 SIGNAL EMA 크로스 조건과 별도
+# =========================================================
+
+def apply_auto_buy_ema_states(periods, ema_map):
+
+    fast_ema = ema_map[AUTO_BUY_EMA_FAST]
+    slow_ema = ema_map[AUTO_BUY_EMA_SLOW]
+
+    for i, candle in enumerate(periods):
+
+        fast = number(
+            fast_ema.iloc[i]
+        )
+
+        slow = number(
+            slow_ema.iloc[i]
+        )
+
+        if (
+            fast is None
+            or slow is None
+            or not math.isfinite(fast)
+            or not math.isfinite(slow)
+        ):
+
+            above = None
+
+        else:
+
+            above = bool(fast > slow)
+
+        candle.update({
+            "auto_buy_ema_fast": fast,
+            "auto_buy_ema_slow": slow,
+            "auto_buy_ema_above": above
+        })
+
+    return periods
+
+
+# =========================================================
 # RSI 상승 / 하락 돌파 판정
 # =========================================================
 
@@ -3487,6 +3707,13 @@ def analyze_candles(df, timeframe, price=None):
     for fast, slow in get_ema_pairs():
         ema_periods.update((fast, slow))
 
+    # 자동매수 전용 EMA 기간 추가
+
+    ema_periods.update((
+        AUTO_BUY_EMA_FAST,
+        AUTO_BUY_EMA_SLOW
+    ))
+
     ema_map = {
         period: calculate_ema(close, period)
         for period in ema_periods
@@ -3509,8 +3736,17 @@ def analyze_candles(df, timeframe, price=None):
         )
 
     apply_rsi_breakout_signals(periods, rsi)
+
     apply_ema_alignment_counters(periods, ema_map)
+
     apply_ema_cross_signals(periods, ema_map)
+
+    # 기존 SIGNAL 계산과 별도 자동매수 EMA 상태 저장
+
+    apply_auto_buy_ema_states(
+        periods,
+        ema_map
+    )
 
     latest = periods[-1]
 
@@ -3958,6 +4194,12 @@ def update_upbit():
     markets = get_upbit_markets()
 
     if not markets:
+
+        # 전체 종목 조회 실패 후에는 신규 감시로 처리
+
+        with auto_buy_state_lock:
+            auto_buy_ema_states.clear()
+
         return
 
     latest_upbit_btc_volume_24h = next(
@@ -4095,14 +4337,14 @@ def update_upbit():
         len(latest_signal_data)
     )
 
-    # 유의종목도 SIGNAL 화면에는 정상 표시
-    # 자동매수 실행에서만 제외
-    # SIGNAL 조건 충족 시 종가 대기 없이 시장가 매수
+    # 자동매수 EMA 감시는 TOP 전체 종목을 대상으로 실행
+    # 실제 매수는 SIGNAL 조건 통과 종목만 실행
+    # 최초 검색 시에는 EMA 상태만 저장
 
     try:
 
         auto_reserve_signals(
-            latest_signal_data
+            rows
         )
 
     except Exception as e:
@@ -4824,7 +5066,8 @@ def auto_buy_panel():
     if enabled and available:
 
         description = (
-            "SIGNAL 감시 중 · 즉시 시장가 매수"
+            f"EMA{AUTO_BUY_EMA_FAST}/{AUTO_BUY_EMA_SLOW} "
+            "신규 정배열 감시 · 시장가 매수"
         )
 
     elif enabled:
@@ -8347,9 +8590,17 @@ async function toggleAutoBuy(button) {
 
             "손절률: __AUTO_BUY_STOP_LOSS__%\n" +
 
-            "매수방식: SIGNAL 조건 충족 시 즉시 시장가 매수\n" +
+            "매수조건: 기존 SIGNAL 조건 충족\n" +
+
+            "마지막 진행 캔들 EMA__AUTO_EMA_FAST__ / EMA__AUTO_EMA_SLOW__ 신규 정배열\n" +
+
+            "최초 검색 시 기존 정배열 매수 금지\n" +
+
+            "정배열 유지 중 추가 매수 금지\n" +
 
             "종가 마감 대기 없음\n" +
+
+            "동시 발생 시 거래대금 높은 순서로 매수\n" +
 
             "유의종목: 자동매수 제외\n" +
 
@@ -8357,9 +8608,11 @@ async function toggleAutoBuy(button) {
 
             "유의 여부 확인 실패: 자동매수 차단\n" +
 
-            "동일 시그널 및 동일 캔들 중복 자동매수 방지\n\n" +
+            "동일 캔들 중복 자동매수 방지\n\n" +
 
-            "ON 상태는 서버 재시작 후에도 유지됩니다.";
+            "ON 상태는 서버 재시작 후에도 유지됩니다.\n" +
+
+            "재시작 또는 ON 전환 후 첫 검색은 상태만 저장합니다.";
 
         if (!window.confirm(message)) {
             return;
@@ -8560,8 +8813,6 @@ document.addEventListener(
 
         } else {
 
-            // 예약취소 / 기록 삭제 확인창
-
             let message =
 
                 market.replace("KRW-", "")
@@ -8726,8 +8977,6 @@ document.addEventListener(
 
             orderProcessing = false;
 
-            // 자동 재전송 없음
-
             window.location.reload();
         }
     }
@@ -8752,6 +9001,12 @@ setInterval(function() {
 BUY_SCRIPT = BUY_SCRIPT.replace(
     "__AUTO_BUY_STOP_LOSS__",
     str(AUTO_BUY_STOP_LOSS)
+).replace(
+    "__AUTO_EMA_FAST__",
+    str(AUTO_BUY_EMA_FAST)
+).replace(
+    "__AUTO_EMA_SLOW__",
+    str(AUTO_BUY_EMA_SLOW)
 )
 
 
@@ -8986,10 +9241,10 @@ def scheduler():
 @app.on_event("startup")
 def startup():
 
-    # 기존 DB 유지 및 신규 필드 자동 추가
-    # 기존 자동 예약대기 취소
-
     init_order_db()
+
+    with auto_buy_state_lock:
+        auto_buy_ema_states.clear()
 
     timeframes = ", ".join(
         get_timeframe_label(x)
@@ -9171,8 +9426,30 @@ def startup():
     )
 
     log.info(
-        "자동 시장가 매수 | SIGNAL 조건 충족 시 즉시 매수"
+        "자동매수 전용 EMA | FAST=%s | SLOW=%s",
+        AUTO_BUY_EMA_FAST,
+        AUTO_BUY_EMA_SLOW
     )
+
+    log.info("자동매수 | 마지막 진행 캔들만 검사")
+
+    log.info("자동매수 | 미정배열에서 신규 정배열 전환 시 매수")
+
+    log.info("자동매수 | 기존 SIGNAL 조건 동시 충족 필요")
+
+    log.info("자동매수 | 최초 검색 시 상태만 저장")
+
+    log.info("자동매수 | 최초 검색 기존 정배열 매수 금지")
+
+    log.info("자동매수 | TOP 신규 진입 종목 최초 매수 금지")
+
+    log.info("자동매수 | 정배열 유지 중 추가 매수 금지")
+
+    log.info("자동매수 | 이전 캔들에서 발생한 돌파 매수 금지")
+
+    log.info("자동매수 | ON 전환 시 EMA 감시 상태 초기화")
+
+    log.info("자동매수 | 서버 재시작 시 EMA 감시 상태 초기화")
 
     log.info(
         "자동 시장가 매수 | %s분마다 조건 검사",
@@ -9183,7 +9460,7 @@ def startup():
 
     log.info("자동매수 | 동시 SIGNAL 발생 시 24시간 거래대금 높은 순서로 매수")
 
-    log.info("자동매수 | 동일 골든크로스 중복 방지")
+    log.info("자동매수 | 동일 신규 정배열 시그널 중복 방지")
 
     log.info("자동매수 | 동일 캔들 중복 방지")
 
