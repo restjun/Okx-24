@@ -46,7 +46,7 @@ UTC = ZoneInfo("UTC")
 # 사용자 설정
 # =========================================================
 
-TOP_N = 30
+TOP_N = 50
 SHOW_TOP_LIST = "N"
 
 UPDATE_MINUTES = 1
@@ -160,7 +160,7 @@ EMA_SLOW_PERIOD = 50
 EMA_LONG_PERIOD = 200
 
 USE_EMA_5 = "N"
-USE_EMA_10 = "Y"
+USE_EMA_10 = "N"
 USE_EMA_20 = "Y"
 USE_EMA_50 = "Y"
 
