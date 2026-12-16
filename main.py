@@ -181,7 +181,7 @@ ALIGNMENT_SIGNAL_MAX_CANDLES = 400
 # SIGNAL / 자동 시장가 매수 공통
 # =========================================================
 
-EMA_CROSS_FAST_PERIODS = [1]
+EMA_CROSS_FAST_PERIODS = [2]
 EMA_CROSS_SLOW_PERIODS = [50]
 
 DISPLAY_CANDLE_COUNT = 6
