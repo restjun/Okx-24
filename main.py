@@ -173,7 +173,7 @@ USE_EMA_BEARISH_ALIGNMENT = "N"
 # =========================================================
 
 ALIGNMENT_SIGNAL_MIN_CANDLES = 1
-ALIGNMENT_SIGNAL_MAX_CANDLES = 400
+ALIGNMENT_SIGNAL_MAX_CANDLES = 12
 
 
 # =========================================================
