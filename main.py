@@ -125,8 +125,8 @@ security = HTTPBasic(auto_error=False)
 # =========================================================
 
 USE_TIMEFRAME_15M = "N"
-USE_TIMEFRAME_1H = "N"
-USE_TIMEFRAME_4H = "Y"
+USE_TIMEFRAME_1H = "Y"
+USE_TIMEFRAME_4H = "N"
 USE_TIMEFRAME_1D = "N"
 
 TIMEFRAME_LABEL = {
@@ -185,8 +185,8 @@ ALIGNMENT_SIGNAL_MAX_CANDLES = 50
 # SIGNAL / 자동 시장가 매수 공통
 # =========================================================
 
-EMA_CROSS_FAST_PERIODS = [1]
-EMA_CROSS_SLOW_PERIODS = [5]
+EMA_CROSS_FAST_PERIODS = [5]
+EMA_CROSS_SLOW_PERIODS = [10]
 
 DISPLAY_CANDLE_COUNT = 6
 
