@@ -125,8 +125,8 @@ security = HTTPBasic(auto_error=False)
 # =========================================================
 
 USE_TIMEFRAME_15M = "N"
-USE_TIMEFRAME_1H = "Y"
-USE_TIMEFRAME_4H = "N"
+USE_TIMEFRAME_1H = "N"
+USE_TIMEFRAME_4H = "Y"
 USE_TIMEFRAME_1D = "N"
 
 TIMEFRAME_LABEL = {
