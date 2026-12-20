@@ -68,7 +68,7 @@ MAX_RETRIES = 20
 # =========================================================
 
 AUTO_BUY_DEFAULT = 0
-AUTO_BUY_STOP_LOSS = 10
+AUTO_BUY_STOP_LOSS = 5
 
 # SIGNAL EMA 크로스 설정 공통 사용
 # 직전 확정 캔들 EMA 미정배열 필수
