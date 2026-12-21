@@ -158,14 +158,14 @@ RSI_CHECK_CANDLES = 14
 # EMA 설정
 # =========================================================
 
-EMA_FAST_PERIOD = 5
+EMA_FAST_PERIOD = 1
 EMA_MIDDLE_PERIOD = 10
 EMA_SLOW_PERIOD = 20
 EMA_LONG_PERIOD = 50
 
 USE_EMA_5 = "Y"
-USE_EMA_10 = "Y"
-USE_EMA_20 = "Y"
+USE_EMA_10 = "N"
+USE_EMA_20 = "N"
 USE_EMA_50 = "Y"
 
 USE_EMA_BULLISH_ALIGNMENT = "Y"
