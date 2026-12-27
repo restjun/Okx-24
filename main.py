@@ -163,7 +163,7 @@ EMA_MIDDLE_PERIOD = 20
 EMA_SLOW_PERIOD = 50
 EMA_LONG_PERIOD = 200
 
-USE_EMA_5 = "N"
+USE_EMA_5 = "Y"
 USE_EMA_10 = "Y"
 USE_EMA_20 = "Y"
 USE_EMA_50 = "Y"
@@ -176,7 +176,7 @@ USE_EMA_BEARISH_ALIGNMENT = "N"
 # EMA 정배열 / 역배열 카운팅
 # =========================================================
 
-ALIGNMENT_SIGNAL_MIN_CANDLES = 1
+ALIGNMENT_SIGNAL_MIN_CANDLES = 20
 ALIGNMENT_SIGNAL_MAX_CANDLES = 200
 
 
@@ -186,7 +186,7 @@ ALIGNMENT_SIGNAL_MAX_CANDLES = 200
 # =========================================================
 
 EMA_CROSS_FAST_PERIODS = [1]
-EMA_CROSS_SLOW_PERIODS = [50]
+EMA_CROSS_SLOW_PERIODS = [20]
 
 DISPLAY_CANDLE_COUNT = 6
 
