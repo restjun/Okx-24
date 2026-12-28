@@ -186,7 +186,7 @@ ALIGNMENT_SIGNAL_MAX_CANDLES = 200
 # =========================================================
 
 EMA_CROSS_FAST_PERIODS = [1]
-EMA_CROSS_SLOW_PERIODS = [20]
+EMA_CROSS_SLOW_PERIODS = [10]
 
 DISPLAY_CANDLE_COUNT = 6
 
