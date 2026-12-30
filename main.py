@@ -70,17 +70,22 @@ MAX_RETRIES = 20
 AUTO_BUY_DEFAULT = 0
 AUTO_BUY_STOP_LOSS = 5
 
-# SIGNAL EMA 크로스 설정 공통 사용
-# 직전 확정 캔들 EMA 미정배열 필수
-# 현재 진행 캔들 신규 골든크로스 발생 시 매수
-# 직전 확정봉 정배열 상태에서 재돌파 매수 금지
-# 최초 검색 시 기존 정배열 매수 금지
-# 기존 SIGNAL 조건 동시 충족 필요
-# 동시 발생 시 거래대금 높은 순서로 매수
+# 일반 상승 다이버전스 자동매수
+AUTO_BUY_BULLISH_DIVERGENCE = "Y"
+
+# 히든 상승 다이버전스 자동매수
+AUTO_BUY_HIDDEN_BULLISH_DIVERGENCE = "Y"
+
+# 일반 하락 / 히든 하락은 표시만 사용
+# 확정 캔들만 사용
+# 최초 검색 시 기존 신호 매수 금지
+# TOP 신규 진입 시 기존 신호 매수 금지
+# 동일 다이버전스 중복매수 금지
+# 동일 캔들 중복매수 금지
+# 동일 종목 기존 시장가 매수 기록 중복 차단
 # 유의종목 자동매수 제외
-# 동일 캔들 중복 자동매수 방지
-# 동일 종목 시장가 매수 기록 존재 시 자동매수 차단
-# 매수완료 기록 삭제 후 신규 골든크로스 매수 허용
+# 시장경보 자동매수 허용
+# 동시 발생 시 24시간 거래대금 높은 순서
 
 
 # =========================================================
@@ -149,13 +154,63 @@ TIMEFRAME_MINUTES = {
 # =========================================================
 
 RSI_PERIOD = 14
+
+# 기존 RSI 색상 및 돌파 표시용
 RSI_RANGE_MIN = 30
 RSI_RANGE_MAX = 70
-RSI_CHECK_CANDLES = 14
+
+# 다이버전스 판정에는 RSI 수치 제한 없음
 
 
 # =========================================================
-# EMA 설정
+# RSI 다이버전스 설정
+# =========================================================
+
+DIVERGENCE_LOOKBACK = 50
+
+DIVERGENCE_LEFT = 3
+DIVERGENCE_RIGHT = 3
+
+# 일반 상승
+USE_BULLISH_DIVERGENCE = "Y"
+
+# 일반 하락
+USE_BEARISH_DIVERGENCE = "Y"
+
+# 히든 상승
+USE_HIDDEN_BULLISH_DIVERGENCE = "Y"
+
+# 히든 하락
+USE_HIDDEN_BEARISH_DIVERGENCE = "Y"
+
+# 다이버전스 SIGNAL 사용
+USE_SIGNAL_DIVERGENCE = "Y"
+
+# 최근 화면 표시 캔들
+DISPLAY_CANDLE_COUNT = 6
+
+# 최근 확정 신호 표시 범위
+DIVERGENCE_SIGNAL_CANDLES = 6
+
+DIVERGENCE_LABELS = {
+    "bullish": "일반 상승",
+    "bearish": "일반 하락",
+    "hidden_bullish": "히든 상승",
+    "hidden_bearish": "히든 하락"
+}
+
+DIVERGENCE_SHORT_LABELS = {
+    "bullish": "일반↑",
+    "bearish": "일반↓",
+    "hidden_bullish": "히든↑",
+    "hidden_bearish": "히든↓"
+}
+
+
+# =========================================================
+# EMA 배열 설정
+# 기존 EMA 배열 카운팅 유지
+# EMA 크로스 매수 조건 제거
 # =========================================================
 
 EMA_FAST_PERIOD = 10
@@ -171,27 +226,8 @@ USE_EMA_50 = "Y"
 USE_EMA_BULLISH_ALIGNMENT = "Y"
 USE_EMA_BEARISH_ALIGNMENT = "N"
 
-
-# =========================================================
-# EMA 정배열 / 역배열 카운팅
-# =========================================================
-
 ALIGNMENT_SIGNAL_MIN_CANDLES = 1
 ALIGNMENT_SIGNAL_MAX_CANDLES = 200
-
-
-# =========================================================
-# EMA 크로스 설정
-# SIGNAL / 자동 시장가 매수 공통
-# =========================================================
-
-EMA_CROSS_FAST_PERIODS = [1]
-EMA_CROSS_SLOW_PERIODS = [200]
-
-DISPLAY_CANDLE_COUNT = 6
-
-CONSECUTIVE_CANDLE_MIN = 3
-CONSECUTIVE_BULLISH_MIN = 2
 
 
 # =========================================================
@@ -206,10 +242,12 @@ VOLUME_CANDLE_COUNT = 73
 # SIGNAL 조건 설정
 # =========================================================
 
-USE_SIGNAL_DAILY_CHANGE = "Y"
+# 당일 변동률은 화면에 표시
+# 직접 판단할 경우 N 유지
+USE_SIGNAL_DAILY_CHANGE = "N"
+
 USE_SIGNAL_RSI_RANGE = "N"
 USE_SIGNAL_EMA_ALIGNMENT = "N"
-USE_SIGNAL_EMA_BEARISH_BULLISH = "Y"
 USE_SIGNAL_VOLUME_COMPARE = "N"
 
 USE_SIGNAL_EMA_ALIGNMENT_COUNT_CHECKLIST = "Y"
@@ -242,10 +280,11 @@ latest_btc_volume_data = {
 
 
 # =========================================================
-# 자동매수 EMA 감시 상태
+# 자동매수 다이버전스 감시 상태
 # =========================================================
 
-auto_buy_ema_states = {}
+auto_buy_divergence_states = {}
+
 auto_buy_generation = 0
 
 auto_buy_state_lock = threading.Lock()
@@ -285,7 +324,8 @@ def get_cached_dataframe(market, timeframe, loader):
     with candle_cache_lock:
         if not df.empty:
             df = candle_cache.setdefault(
-                key, df.copy(deep=True)
+                key,
+                df.copy(deep=True)
             )
 
     return df.copy(deep=True)
@@ -296,7 +336,9 @@ def get_cached_dataframe(market, timeframe, loader):
 # =========================================================
 
 def kst():
-    return datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
+    return datetime.now(KST).strftime(
+        "%Y-%m-%d %H:%M:%S"
+    )
 
 
 def get_active_timeframes():
@@ -314,7 +356,10 @@ def get_active_timeframes():
 
 
 def get_timeframe_label(timeframe):
-    return TIMEFRAME_LABEL.get(timeframe, timeframe)
+    return TIMEFRAME_LABEL.get(
+        timeframe,
+        timeframe
+    )
 
 
 def get_ema_settings():
@@ -326,24 +371,6 @@ def get_ema_settings():
     ]
 
 
-def get_ema_pairs():
-    return [
-        (fast, slow)
-        for fast in EMA_CROSS_FAST_PERIODS
-        for slow in EMA_CROSS_SLOW_PERIODS
-    ]
-
-
-def get_auto_buy_ema_text():
-    return (
-        " 또는 ".join(
-            f"EMA{fast}/{slow}"
-            for fast, slow in get_ema_pairs()
-        )
-        or "EMA 미설정"
-    )
-
-
 def get_ema_condition_text():
     enabled = [
         f"EMA{period}"
@@ -351,11 +378,8 @@ def get_ema_condition_text():
         if use == "Y"
     ]
 
-    if not enabled:
+    if len(enabled) < 2:
         return "EMA 배열 조건 사용 안 함"
-
-    if len(enabled) == 1:
-        return f"{enabled[0]} 단독 사용"
 
     conditions = []
 
@@ -369,10 +393,46 @@ def get_ema_condition_text():
             " < ".join(enabled) + " 역배열"
         )
 
-    return (
-        " 또는 ".join(conditions)
-        or "EMA 배열 조건 사용 안 함"
-    )
+    return " 또는 ".join(conditions)
+
+
+def get_enabled_divergences():
+    settings = {
+        "bullish": USE_BULLISH_DIVERGENCE,
+        "bearish": USE_BEARISH_DIVERGENCE,
+        "hidden_bullish": USE_HIDDEN_BULLISH_DIVERGENCE,
+        "hidden_bearish": USE_HIDDEN_BEARISH_DIVERGENCE
+    }
+
+    return [
+        key for key, value in settings.items()
+        if value == "Y"
+    ]
+
+
+def get_auto_buy_divergences():
+    result = []
+
+    if (
+        USE_BULLISH_DIVERGENCE == "Y"
+        and AUTO_BUY_BULLISH_DIVERGENCE == "Y"
+    ):
+        result.append("bullish")
+
+    if (
+        USE_HIDDEN_BULLISH_DIVERGENCE == "Y"
+        and AUTO_BUY_HIDDEN_BULLISH_DIVERGENCE == "Y"
+    ):
+        result.append("hidden_bullish")
+
+    return result
+
+
+def get_auto_buy_divergence_text():
+    return " / ".join(
+        DIVERGENCE_LABELS[key]
+        for key in get_auto_buy_divergences()
+    ) or "자동매수 조건 미설정"
 
 
 # =========================================================
@@ -409,6 +469,18 @@ def get_candle_start(now, timeframe):
     )
 
 
+def candle_time_key(value):
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value)
+
+    if value.tzinfo is None:
+        raise ValueError("시간대 정보가 필요합니다.")
+
+    return value.astimezone(KST).isoformat(
+        timespec="seconds"
+    )
+
+
 # =========================================================
 # API 요청
 # =========================================================
@@ -430,29 +502,31 @@ def retry(func, *args, **kwargs):
         try:
             wait_request()
 
-            r = func(*args, **kwargs)
+            response = func(*args, **kwargs)
 
             if (
-                not hasattr(r, "status_code")
-                or r.status_code == 200
+                not hasattr(response, "status_code")
+                or response.status_code == 200
             ):
-                return r
+                return response
 
-            if r.status_code == 429:
+            if response.status_code == 429:
                 time.sleep(
                     min(RATE_LIMIT_WAIT * (n + 1), 60)
                 )
 
-            elif r.status_code >= 500:
+            elif response.status_code >= 500:
                 time.sleep(min(2 * (n + 1), 30))
 
             else:
-                return r
+                return response
 
         except Exception as e:
             log.warning(
                 "API 오류 %s/%s: %s",
-                n + 1, MAX_RETRIES, e
+                n + 1,
+                MAX_RETRIES,
+                e
             )
 
             if n < MAX_RETRIES - 1:
@@ -462,18 +536,18 @@ def retry(func, *args, **kwargs):
 
 
 def api_json(url, params=None):
-    r = retry(
+    response = retry(
         requests.get,
         url,
         params=params,
         timeout=15
     )
 
-    if r is None:
+    if response is None:
         return None
 
     try:
-        return r.json()
+        return response.json()
     except Exception:
         return None
 
@@ -499,7 +573,16 @@ def sort_dataframe(df, count=None):
 
 def number(value):
     try:
-        return float(value) if pd.notna(value) else None
+        if pd.isna(value):
+            return None
+
+        value = float(value)
+
+        if not math.isfinite(value):
+            return None
+
+        return value
+
     except (TypeError, ValueError):
         return None
 
@@ -615,12 +698,6 @@ def init_order_db():
         """)
 
         conn.execute("""
-            CREATE INDEX IF NOT EXISTS
-            idx_buy_reservation_status
-            ON buy_reservations (status, candle_end)
-        """)
-
-        conn.execute("""
             CREATE TABLE IF NOT EXISTS market_buy_requests (
                 request_id TEXT PRIMARY KEY,
                 market TEXT NOT NULL,
@@ -634,7 +711,9 @@ def init_order_db():
                 hidden INTEGER NOT NULL DEFAULT 0,
                 hidden_at TEXT,
                 stop_loss_ready INTEGER NOT NULL DEFAULT 1,
-                stop_loss_mode TEXT NOT NULL DEFAULT 'candle'
+                stop_loss_mode TEXT NOT NULL DEFAULT 'candle',
+                signal_type TEXT,
+                pivot_start TEXT
             )
         """)
 
@@ -666,164 +745,67 @@ def init_order_db():
             )
         """)
 
-        # 기존 예약매수 DB 호환
-
-        reservation_columns = {
-            row["name"]
-            for row in conn.execute(
-                "PRAGMA table_info(buy_reservations)"
-            ).fetchall()
-        }
-
-        if "hidden" not in reservation_columns:
-            conn.execute("""
-                ALTER TABLE buy_reservations
-                ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0
-            """)
-
-        if "hidden_at" not in reservation_columns:
-            conn.execute("""
-                ALTER TABLE buy_reservations
-                ADD COLUMN hidden_at TEXT
-            """)
-
-        if "stop_loss" not in reservation_columns:
-            conn.execute("""
-                ALTER TABLE buy_reservations
-                ADD COLUMN stop_loss REAL
-            """)
-
-        if "source" not in reservation_columns:
-            conn.execute("""
-                ALTER TABLE buy_reservations
-                ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'
-            """)
-
-        # 기존 시장가 매수 DB 호환
-
-        market_columns = {
-            row["name"]
-            for row in conn.execute(
-                "PRAGMA table_info(market_buy_requests)"
-            ).fetchall()
-        }
-
-        if "hidden" not in market_columns:
-            conn.execute("""
-                ALTER TABLE market_buy_requests
-                ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0
-            """)
-
-        if "hidden_at" not in market_columns:
-            conn.execute("""
-                ALTER TABLE market_buy_requests
-                ADD COLUMN hidden_at TEXT
-            """)
-
-        if "stop_loss_ready" not in market_columns:
-            conn.execute("""
-                ALTER TABLE market_buy_requests
-                ADD COLUMN stop_loss_ready
-                INTEGER NOT NULL DEFAULT 1
-            """)
-
-        if "stop_loss_mode" not in market_columns:
-            conn.execute("""
-                ALTER TABLE market_buy_requests
-                ADD COLUMN stop_loss_mode
-                TEXT NOT NULL DEFAULT 'candle'
-            """)
-
-        # 기존 웹훅 응답 오류 기록 처리
+        # 다이버전스 중복매수 방지 전용 기록
 
         conn.execute("""
-            UPDATE market_buy_requests
-            SET status = 'sent', error_message = NULL
-            WHERE status IN ('unknown', 'failed')
-              AND stop_loss_ready = 1
-              AND (
-                  error_message LIKE '웹훅 HTTP 오류:%'
-                  OR error_message = '웹훅 전송 결과 확인 필요'
-              )
-        """)
-
-        conn.execute("""
-            UPDATE buy_reservations
-            SET status = 'sent', error_message = NULL
-            WHERE status IN ('unknown', 'failed')
-              AND (
-                  final_change IS NOT NULL
-                  OR stop_loss IS NOT NULL
-              )
-              AND (
-                  error_message LIKE '웹훅 HTTP 오류:%'
-                  OR error_message = '웹훅 전송 결과 확인 필요'
-              )
-        """)
-
-        # 서버 재시작 시 준비 중 주문 처리
-
-        conn.execute("""
-            UPDATE market_buy_requests
-            SET status = 'failed',
-                updated_at = ?,
-                error_message = ?
-            WHERE status = 'preparing'
-        """, (
-            kst(),
-            "서버 재시작: 매수 준비 중 종료, 매수 미전송"
-        ))
-
-        # 전송 처리 중 재시작: 자동 재전송 금지
-
-        conn.execute("""
-            UPDATE buy_reservations
-            SET status = 'interrupted',
-                updated_at = ?,
-                error_message = NULL
-            WHERE status = 'sending'
-        """, (kst(),))
-
-        conn.execute("""
-            UPDATE market_buy_requests
-            SET status = 'interrupted',
-                updated_at = ?,
-                error_message = NULL
-            WHERE status = 'sending'
-        """, (kst(),))
-
-        conn.execute("""
-            UPDATE buy_reservations
-            SET status = 'interrupted',
-                error_message = NULL
-            WHERE status = 'unknown'
-              AND error_message LIKE '서버 재시작:%'
-        """)
-
-        conn.execute("""
-            UPDATE market_buy_requests
-            SET status = 'interrupted',
-                error_message = NULL
-            WHERE status = 'unknown'
-              AND error_message LIKE '서버 재시작:%'
-        """)
-
-        # 기존 자동 예약대기만 취소
-
-        cursor = conn.execute("""
-            UPDATE buy_reservations
-            SET status = 'cancelled',
-                updated_at = ?,
-                error_message = NULL
-            WHERE source = 'auto'
-              AND status = 'pending'
-        """, (kst(),))
-
-        if cursor.rowcount:
-            log.info(
-                "자동 시장가 매수 전환 | 기존 자동예약 취소=%s건",
-                cursor.rowcount
+            CREATE TABLE IF NOT EXISTS divergence_buy_signals (
+                market TEXT NOT NULL,
+                timeframe TEXT NOT NULL,
+                signal_type TEXT NOT NULL,
+                pivot_start TEXT NOT NULL,
+                confirmed_at TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (
+                    market,
+                    timeframe,
+                    signal_type,
+                    pivot_start
+                )
             )
+        """)
+
+        # 기존 DB 호환
+
+        migrations = {
+            "buy_reservations": {
+                "hidden": "INTEGER NOT NULL DEFAULT 0",
+                "hidden_at": "TEXT",
+                "stop_loss": "REAL",
+                "source": "TEXT NOT NULL DEFAULT 'manual'"
+            },
+
+            "market_buy_requests": {
+                "hidden": "INTEGER NOT NULL DEFAULT 0",
+                "hidden_at": "TEXT",
+                "stop_loss_ready": "INTEGER NOT NULL DEFAULT 1",
+                "stop_loss_mode": "TEXT NOT NULL DEFAULT 'candle'",
+                "signal_type": "TEXT",
+                "pivot_start": "TEXT"
+            }
+        }
+
+        for table, columns in migrations.items():
+
+            existing = {
+                row["name"]
+                for row in conn.execute(
+                    f"PRAGMA table_info({table})"
+                ).fetchall()
+            }
+
+            for column, definition in columns.items():
+
+                if column not in existing:
+                    conn.execute(
+                        f"ALTER TABLE {table} "
+                        f"ADD COLUMN {column} {definition}"
+                    )
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS
+            idx_buy_reservation_status
+            ON buy_reservations (status, candle_end)
+        """)
 
         conn.execute("""
             CREATE INDEX IF NOT EXISTS
@@ -842,8 +824,6 @@ def init_order_db():
             )
         """)
 
-        # 종목별 기존 매수 기록 중복 검사 인덱스
-
         conn.execute("""
             CREATE INDEX IF NOT EXISTS
             idx_market_buy_duplicate
@@ -854,36 +834,88 @@ def init_order_db():
             )
         """)
 
-    log.info(
-        "매수 기록 DB 초기화 완료: %s",
-        ORDER_DB_FILE
-    )
+        # 기존 웹훅 전송 기록 호환
+
+        conn.execute("""
+            UPDATE market_buy_requests
+            SET status = 'sent',
+                error_message = NULL
+            WHERE status IN ('unknown', 'failed')
+              AND stop_loss_ready = 1
+              AND (
+                  error_message LIKE '웹훅 HTTP 오류:%'
+                  OR error_message = '웹훅 전송 결과 확인 필요'
+              )
+        """)
+
+        conn.execute("""
+            UPDATE buy_reservations
+            SET status = 'sent',
+                error_message = NULL
+            WHERE status IN ('unknown', 'failed')
+              AND (
+                  final_change IS NOT NULL
+                  OR stop_loss IS NOT NULL
+              )
+              AND (
+                  error_message LIKE '웹훅 HTTP 오류:%'
+                  OR error_message = '웹훅 전송 결과 확인 필요'
+              )
+        """)
+
+        conn.execute("""
+            UPDATE market_buy_requests
+            SET status = 'failed',
+                updated_at = ?,
+                error_message = ?
+            WHERE status = 'preparing'
+        """, (
+            kst(),
+            "서버 재시작: 매수 준비 중 종료, 매수 미전송"
+        ))
+
+        for table in (
+            "buy_reservations",
+            "market_buy_requests"
+        ):
+
+            conn.execute(f"""
+                UPDATE {table}
+                SET status = 'interrupted',
+                    updated_at = ?,
+                    error_message = NULL
+                WHERE status = 'sending'
+            """, (kst(),))
+
+            conn.execute(f"""
+                UPDATE {table}
+                SET status = 'interrupted',
+                    error_message = NULL
+                WHERE status = 'unknown'
+                  AND error_message LIKE '서버 재시작:%'
+            """)
+
+        # 기존 자동 예약매수 대기 취소
+
+        conn.execute("""
+            UPDATE buy_reservations
+            SET status = 'cancelled',
+                updated_at = ?,
+                error_message = NULL
+            WHERE source = 'auto'
+              AND status = 'pending'
+        """, (kst(),))
+
+    log.info("매수 DB 초기화 완료: %s", ORDER_DB_FILE)
 
 
 # =========================================================
-# 종목별 기존 매수 기록 검사
+# 동일 종목 기존 시장가 매수 기록 검사
 # =========================================================
 
 def has_existing_market_buy(conn, market):
-    """
-    동일 종목의 삭제되지 않은 시장가 매수 기록 검사.
-
-    수동 / 자동 시장가 매수 기록 모두 검사.
-    시간봉 및 캔들 시간과 관계없이 종목 기준으로 검사.
-
-    preparing   : 차단
-    sending     : 차단
-    sent        : 차단
-    unknown     : 차단
-    interrupted : 차단
-    failed      : 허용
-
-    hidden = 1인 삭제 기록은 제외.
-    기존 동일 캔들 중복 방지 기능은 별도로 유지.
-    """
-
     record = conn.execute("""
-        SELECT request_id
+        SELECT 1
         FROM market_buy_requests
         WHERE market = ?
           AND hidden = 0
@@ -901,20 +933,8 @@ def has_existing_market_buy(conn, market):
 
 
 # =========================================================
-# 캔들 식별자
+# 캔들 및 손절률 검증
 # =========================================================
-
-def candle_time_key(value):
-    if isinstance(value, str):
-        value = datetime.fromisoformat(value)
-
-    if value.tzinfo is None:
-        raise ValueError("시간대 정보가 필요합니다.")
-
-    return value.astimezone(KST).isoformat(
-        timespec="seconds"
-    )
-
 
 def validate_candle_time(timeframe, candle_start):
     if timeframe not in TIMEFRAME_MINUTES:
@@ -927,7 +947,7 @@ def validate_candle_time(timeframe, candle_start):
         start = datetime.fromisoformat(candle_start)
 
         if start.tzinfo is None:
-            raise ValueError("시간대 없음")
+            raise ValueError
 
         start = start.astimezone(KST)
 
@@ -965,10 +985,6 @@ def validate_stop_loss(stop_loss):
     return stop_loss
 
 
-# =========================================================
-# 현재 대시보드 캔들 찾기
-# =========================================================
-
 def find_dashboard_candle(
     market,
     timeframe,
@@ -983,14 +999,12 @@ def find_dashboard_candle(
 
         analysis = row.get(
             "timeframe_analyses", {}
-        ).get(timeframe)
-
-        if not analysis:
-            continue
+        ).get(timeframe, {})
 
         for candle in analysis.get(
             "last_three_patterns", []
         ):
+
             if candle_time_key(candle["start"]) == start_key:
                 return candle
 
@@ -998,6 +1012,7 @@ def find_dashboard_candle(
 
 
 def validate_buy_market(market, timeframe):
+
     if timeframe not in get_active_timeframes():
         raise HTTPException(
             status_code=400,
@@ -1005,14 +1020,16 @@ def validate_buy_market(market, timeframe):
         )
 
     for row in latest_upbit_data:
-        if row.get("market") == market:
 
-            analysis = row.get(
-                "timeframe_analyses", {}
-            ).get(timeframe, {})
+        if row.get("market") != market:
+            continue
 
-            if analysis.get("last_three_patterns"):
-                return row
+        analysis = row.get(
+            "timeframe_analyses", {}
+        ).get(timeframe, {})
+
+        if analysis.get("last_three_patterns"):
+            return row
 
     raise HTTPException(
         status_code=404,
@@ -1021,7 +1038,7 @@ def validate_buy_market(market, timeframe):
 
 
 # =========================================================
-# 매수용 정확한 캔들 조회
+# 예약매수용 캔들 조회
 # =========================================================
 
 def get_order_candle(market, timeframe, candle_start):
@@ -1043,14 +1060,12 @@ def get_order_candle(market, timeframe, candle_start):
 
     for attempt in range(2):
 
-        now = datetime.now(KST)
-
         params = {
             "market": market,
             "count": 1
         }
 
-        if now >= end:
+        if datetime.now(KST) >= end:
             params["to"] = end.astimezone(UTC).strftime(
                 "%Y-%m-%dT%H:%M:%SZ"
             )
@@ -1082,51 +1097,38 @@ def get_order_candle(market, timeframe, candle_start):
             if attempt == 0 and datetime.now(KST) >= end:
                 continue
 
-            raise ValueError(
-                "선택한 캔들과 조회된 캔들의 시간이 다릅니다."
-            )
+            raise ValueError("선택한 캔들과 조회 시간이 다릅니다.")
 
-        open_price = float(item["opening_price"])
-        close_price = float(item["trade_price"])
+        open_price = number(item["opening_price"])
+        close_price = number(item["trade_price"])
 
         if (
-            not math.isfinite(open_price)
-            or not math.isfinite(close_price)
+            open_price is None
+            or close_price is None
             or open_price <= 0
             or close_price <= 0
         ):
             raise ValueError("캔들 가격 오류")
-
-        change = (
-            (close_price - open_price)
-            / open_price * 100
-        )
 
         return {
             "start": start,
             "end": end,
             "open": open_price,
             "close": close_price,
-            "change": change
+            "change": (
+                (close_price - open_price)
+                / open_price * 100
+            )
         }
 
-    raise ValueError("선택한 캔들 조회 실패")
+    raise ValueError("캔들 조회 실패")
 
 
 # =========================================================
-# 자동매수 유의종목 실시간 확인
+# 유의종목 실시간 확인
 # =========================================================
 
 def get_upbit_warning_for_auto_buy(market):
-    """
-    True  : 유의종목 → 자동매수 차단
-    False : 유의종목 아님 → 자동매수 가능
-    None  : 확인 실패 → 자동매수 차단
-
-    시장경보는 매수 차단 조건으로 사용하지 않음.
-    수동매수에는 적용하지 않음.
-    """
-
     try:
         wait_request()
 
@@ -1166,8 +1168,9 @@ def get_upbit_warning_for_auto_buy(market):
 
     except Exception as e:
         log.warning(
-            "자동매수 유의종목 확인 실패 | %s | %s",
-            market, e
+            "유의종목 확인 실패 | %s | %s",
+            market,
+            e
         )
 
     return None
@@ -1175,30 +1178,21 @@ def get_upbit_warning_for_auto_buy(market):
 
 # =========================================================
 # 웹훅 매수 신호 전송
+# 기존 전송 시도 기준 유지
 # =========================================================
 
 def send_buy_webhook(market, stop_loss):
+
     if USE_BUY_WEBHOOK != "Y":
         return "failed", "웹훅 매수 기능 비활성화"
 
-    stop_loss = float(stop_loss)
+    stop_loss = number(stop_loss)
 
-    if not math.isfinite(stop_loss):
+    if stop_loss is None:
         return "failed", "손절률 계산 오류"
 
     if stop_loss <= 0:
-
-        error_message = (
-            f"캔들 변동률 {stop_loss:.2f}%: "
-            "0% 이하로 매수 미전송"
-        )
-
-        log.warning(
-            "BUY WEBHOOK 미전송 | %s | stop_loss=%s",
-            market, stop_loss
-        )
-
-        return "failed", error_message
+        return "failed", "손절률 0% 이하 매수 미전송"
 
     payload = {
         "Action": "Buy",
@@ -1209,7 +1203,9 @@ def send_buy_webhook(market, stop_loss):
 
     log.info(
         "BUY WEBHOOK | %s | volume=%s | stop_loss=%s",
-        market, BUY_VOLUME, stop_loss
+        market,
+        BUY_VOLUME,
+        stop_loss
     )
 
     try:
@@ -1229,30 +1225,27 @@ def send_buy_webhook(market, stop_loss):
 
             if not 200 <= response.status_code < 300:
                 log.warning(
-                    "BUY WEBHOOK HTTP 응답 | %s | HTTP %s",
+                    "웹훅 응답 오류 | %s | HTTP %s",
                     market,
                     response.status_code
                 )
 
     except requests.RequestException as e:
         log.warning(
-            "BUY WEBHOOK 응답 또는 연결 오류 | %s | %s",
-            market, e
+            "웹훅 연결 오류 | %s | %s",
+            market,
+            e
         )
-
-    log.info(
-        "BUY WEBHOOK 전송 시도 완료 | %s | stop_loss=%s",
-        market, stop_loss
-    )
 
     return "sent", None
 
 
 # =========================================================
-# 자동 시장가 매수 상태 조회
+# 자동매수 상태 조회
 # =========================================================
 
 def get_auto_buy_info():
+
     with order_db() as conn:
 
         setting = conn.execute("""
@@ -1284,7 +1277,7 @@ def get_auto_buy_info():
 
 
 # =========================================================
-# 자동 시장가 매수 ON / OFF
+# 자동매수 ON / OFF
 # =========================================================
 
 def set_auto_buy_enabled(enabled):
@@ -1329,18 +1322,11 @@ def set_auto_buy_enabled(enabled):
 
         if previous_enabled != enabled:
 
-            auto_buy_ema_states.clear()
+            auto_buy_divergence_states.clear()
+
             auto_buy_generation += 1
 
-            log.info(
-                "자동매수 EMA 감시 상태 초기화"
-            )
-
-    log.info(
-        "자동 시장가 매수 | %s | 기존 자동예약 취소=%s",
-        "ON" if enabled else "OFF",
-        cancelled
-    )
+            log.info("다이버전스 감시 상태 초기화")
 
     return {
         "success": True,
@@ -1355,11 +1341,10 @@ def set_auto_buy_enabled(enabled):
 
 
 # =========================================================
-# 자동매수 EMA 크로스 감시
-# SIGNAL EMA 크로스 설정 공통 사용
+# 신규 확정 다이버전스 감시
 # =========================================================
 
-def get_auto_buy_crosses(rows):
+def get_new_divergence_signals(rows):
 
     with auto_buy_state_lock:
 
@@ -1367,187 +1352,215 @@ def get_auto_buy_crosses(rows):
 
         if not get_auto_buy_info()["enabled"]:
 
-            auto_buy_ema_states.clear()
+            auto_buy_divergence_states.clear()
 
             return {}, generation
 
         previous_states = dict(
-            auto_buy_ema_states
+            auto_buy_divergence_states
         )
 
         current_states = {}
-        new_crosses = {}
+        new_signals = {}
+
+        allowed_types = set(
+            get_auto_buy_divergences()
+        )
 
         now = datetime.now(KST)
-
-        active_timeframes = get_active_timeframes()
-        ema_pairs = get_ema_pairs()
 
         for row in rows:
 
             market = row["market"]
 
-            for timeframe in active_timeframes:
-
-                start = get_candle_start(
-                    now, timeframe
-                )
-
-                start_key = candle_time_key(start)
+            for timeframe in get_active_timeframes():
 
                 analysis = row.get(
                     "timeframe_analyses", {}
                 ).get(timeframe, {})
 
-                candles = analysis.get(
-                    "last_three_patterns"
-                ) or []
+                closed_start = analysis.get(
+                    "last_closed_start"
+                )
 
-                if not candles:
+                if closed_start is None:
                     continue
 
-                current = candles[-1]
+                current_start = get_candle_start(
+                    now,
+                    timeframe
+                )
 
-                # 마지막 진행 캔들만 검사
+                duration = timedelta(
+                    minutes=TIMEFRAME_MINUTES[timeframe]
+                )
 
-                if current["start"] != start:
+                # 마지막 확정봉이 현재 진행봉 바로 직전이어야 함
+
+                if closed_start + duration != current_start:
                     continue
 
-                for fast, slow in ema_pairs:
+                key = (market, timeframe)
 
-                    suffix = f"{fast}_{slow}"
+                previous = previous_states.get(key)
 
-                    above_key = (
-                        f"auto_buy_ema_above_{suffix}"
-                    )
+                current_states[key] = closed_start
 
-                    above = current.get(above_key)
+                # 최초 검색 기존 신호 매수 금지
 
-                    if type(above) is not bool:
-                        continue
-
-                    key = (
-                        market,
-                        timeframe,
-                        fast,
-                        slow
-                    )
-
-                    previous = previous_states.get(key)
-
-                    current_states[key] = {
-                        "candle_start": start_key,
-                        "above": above
-                    }
-
-                    # 최초 검색은 상태만 저장
-
-                    if previous is None:
-
-                        log.info(
-                            "자동매수 최초 감시 | %s | %s | EMA%s/%s=%s",
-                            market,
-                            timeframe,
-                            fast,
-                            slow,
-                            "정배열" if above else "미정배열"
-                        )
-
-                        continue
-
-                    # 이전 검색 미정배열 → 현재 검색 정배열
-
-                    if previous["above"] is not False:
-                        continue
-
-                    if above is not True:
-                        continue
-
-                    # 직전 확정 캔들 미정배열 필수
-
-                    if len(candles) < 2:
-                        continue
-
-                    previous_candle = candles[-2]
-
-                    if previous_candle["end"] != start:
-                        continue
-
-                    previous_closed_above = (
-                        previous_candle.get(above_key)
-                    )
-
-                    # 직전 캔들이 정배열이면 재돌파 차단
-
-                    if previous_closed_above is not False:
-
-                        log.info(
-                            "자동매수 재돌파 차단 | %s | %s | "
-                            "EMA%s/%s | 직전 확정봉 정배열 또는 확인불가",
-                            market,
-                            timeframe,
-                            fast,
-                            slow
-                        )
-
-                        continue
-
-                    # 이전 캔들에서 발생한 돌파 제외
-
-                    if previous["candle_start"] != start_key:
-
-                        if (
-                            candle_time_key(
-                                previous_candle["start"]
-                            ) != previous["candle_start"]
-                        ):
-                            continue
-
-                        if previous_candle["end"] != start:
-                            continue
-
-                        if previous_candle.get(
-                            above_key
-                        ) is not False:
-                            continue
-
-                    signal_key = (
-                        market,
-                        timeframe,
-                        start_key
-                    )
-
-                    new_crosses.setdefault(
-                        signal_key,
-                        set()
-                    ).add(
-                        (fast, slow)
-                    )
+                if previous is None:
 
                     log.info(
-                        "자동매수 신규 EMA 정배열 | %s | %s | "
-                        "직전 확정봉 미정배열 | "
-                        "EMA%s > EMA%s | 캔들=%s",
+                        "다이버전스 최초 감시 | %s | %s",
                         market,
-                        timeframe,
-                        fast,
-                        slow,
-                        start_key
+                        timeframe
                     )
 
-        # TOP 이탈 및 조회 실패 종목 제거
+                    continue
 
-        auto_buy_ema_states.clear()
+                # 동일 확정봉 반복 검사 방지
 
-        auto_buy_ema_states.update(
+                if closed_start <= previous:
+                    continue
+
+                # 조회 누락 후 오래된 신호 매수 금지
+
+                if previous + duration != closed_start:
+                    continue
+
+                signals = analysis.get(
+                    "latest_confirmed_divergences", []
+                )
+
+                valid_signals = []
+
+                for signal in signals:
+
+                    if signal["type"] not in allowed_types:
+                        continue
+
+                    if signal["confirmed_at"] != current_start:
+                        continue
+
+                    if signal["confirmation_start"] != closed_start:
+                        continue
+
+                    valid_signals.append(signal)
+
+                if valid_signals:
+
+                    new_signals[
+                        (
+                            market,
+                            timeframe,
+                            candle_time_key(current_start)
+                        )
+                    ] = valid_signals
+
+                    log.info(
+                        "신규 다이버전스 확정 | %s | %s | %s",
+                        market,
+                        timeframe,
+                        ", ".join(
+                            DIVERGENCE_LABELS[s["type"]]
+                            for s in valid_signals
+                        )
+                    )
+
+        auto_buy_divergence_states.clear()
+
+        auto_buy_divergence_states.update(
             current_states
         )
 
-        return new_crosses, generation
+        return new_signals, generation
 
 
 # =========================================================
-# SIGNAL 조건 충족 시 자동 시장가 매수
+# 동일 캔들 / 동일 다이버전스 중복 검사
+# =========================================================
+
+def has_duplicate_auto_signal(
+    conn,
+    market,
+    timeframe,
+    start_key,
+    signal_type,
+    pivot_key
+):
+
+    exists = conn.execute("""
+        SELECT 1
+        FROM auto_buy_signals
+        WHERE market = ?
+          AND timeframe = ?
+          AND signal_start = ?
+    """, (
+        market,
+        timeframe,
+        start_key
+    )).fetchone()
+
+    if exists:
+        return True
+
+    exists = conn.execute("""
+        SELECT 1
+        FROM market_buy_requests
+        WHERE market = ?
+          AND timeframe = ?
+          AND candle_start = ?
+          AND stop_loss_mode = 'auto'
+    """, (
+        market,
+        timeframe,
+        start_key
+    )).fetchone()
+
+    if exists:
+        return True
+
+    exists = conn.execute("""
+        SELECT 1
+        FROM buy_reservations
+        WHERE market = ?
+          AND timeframe = ?
+          AND candle_start = ?
+          AND source = 'auto'
+          AND status IN (
+              'sending',
+              'sent',
+              'unknown',
+              'interrupted'
+          )
+    """, (
+        market,
+        timeframe,
+        start_key
+    )).fetchone()
+
+    if exists:
+        return True
+
+    exists = conn.execute("""
+        SELECT 1
+        FROM divergence_buy_signals
+        WHERE market = ?
+          AND timeframe = ?
+          AND signal_type = ?
+          AND pivot_start = ?
+    """, (
+        market,
+        timeframe,
+        signal_type,
+        pivot_key
+    )).fetchone()
+
+    return exists is not None
+
+
+# =========================================================
+# RSI 다이버전스 자동 시장가 매수
 # =========================================================
 
 def auto_reserve_signals(rows):
@@ -1566,51 +1579,35 @@ def auto_reserve_signals(rows):
         log.error("자동매수 손절률 설정 오류")
         return
 
-    new_crosses, generation = get_auto_buy_crosses(rows)
+    new_signals, generation = (
+        get_new_divergence_signals(rows)
+    )
 
-    if not new_crosses:
+    if not new_signals:
         return
 
-    # 거래대금 높은 종목 우선 매수
-
-    for row in sorted(
+    sorted_rows = sorted(
         rows,
         key=lambda x: x["volume_24h"],
         reverse=True
-    ):
+    )
+
+    for row in sorted_rows:
 
         if not row.get("signal_pass"):
             continue
 
         market = row["market"]
 
-        market_status = row.get(
-            "market_status"
-        ) or []
-
-        # 유의종목 제외 / 시장경보 허용
-
-        if "유의" in market_status:
-
-            log.info(
-                "자동 시장가 매수 제외 | %s | 유의종목",
-                market
-            )
-
+        if "유의" in (row.get("market_status") or []):
             continue
-
-        # ================================================
-        # 신규 추가
-        # 동일 종목 기존 매수 기록 존재 시 자동매수 차단
-        # ================================================
 
         with order_db() as conn:
 
             if has_existing_market_buy(conn, market):
 
                 log.info(
-                    "자동매수 중복 차단 | %s | "
-                    "삭제되지 않은 기존 시장가 매수 기록 존재",
+                    "기존 매수 기록 중복 차단 | %s",
                     market
                 )
 
@@ -1626,110 +1623,44 @@ def auto_reserve_signals(rows):
             if not get_auto_buy_info()["enabled"]:
                 return
 
-            now = datetime.now(KST)
-
             start = get_candle_start(
-                now, timeframe
+                datetime.now(KST),
+                timeframe
             )
 
             start_key = candle_time_key(start)
 
-            crossed_pairs = new_crosses.get(
-                (
-                    market,
-                    timeframe,
-                    start_key
-                )
+            signals = new_signals.get(
+                (market, timeframe, start_key)
             )
 
-            if not crossed_pairs:
+            if not signals:
                 continue
 
-            analysis = row.get(
-                "timeframe_analyses", {}
-            ).get(timeframe, {})
+            signal = signals[0]
 
-            candles = analysis.get(
-                "last_three_patterns"
-            ) or []
+            signal_type = signal["type"]
 
-            current_candle = next(
-                (
-                    candle
-                    for candle in reversed(candles)
-                    if candle["start"] == start
-                ),
-                None
+            if signal_type not in get_auto_buy_divergences():
+                continue
+
+            pivot_key = candle_time_key(
+                signal["pivot_start"]
             )
-
-            if current_candle is None:
-                continue
-
-            valid_crosses = [
-                (fast, slow)
-                for fast, slow in sorted(crossed_pairs)
-                if current_candle.get(
-                    f"auto_buy_ema_above_{fast}_{slow}"
-                ) is True
-            ]
-
-            if not valid_crosses:
-                continue
-
-            cross_text = ", ".join(
-                f"EMA{fast}>{slow}"
-                for fast, slow in valid_crosses
-            )
-
-            open_price = number(
-                current_candle.get("open")
-            )
-
-            if (
-                open_price is None
-                or not math.isfinite(open_price)
-                or open_price <= 0
-            ):
-                continue
-
-            signal_start = start_key
-
-            # 동일 캔들 중복매수 확인
 
             with order_db() as conn:
 
-                exists = conn.execute("""
-                    SELECT 1
-                    FROM auto_buy_signals
-                    WHERE market = ?
-                      AND timeframe = ?
-                      AND signal_start = ?
-                """, (
+                if has_duplicate_auto_signal(
+                    conn,
                     market,
                     timeframe,
-                    signal_start
-                )).fetchone()
-
-                if exists:
+                    start_key,
+                    signal_type,
+                    pivot_key
+                ):
                     continue
 
-                exists = conn.execute("""
-                    SELECT 1
-                    FROM market_buy_requests
-                    WHERE market = ?
-                      AND timeframe = ?
-                      AND candle_start = ?
-                      AND stop_loss_mode = 'auto'
-                """, (
-                    market,
-                    timeframe,
-                    start_key
-                )).fetchone()
-
-                if exists:
-                    continue
-
-            # 실행 직전 유의종목 실시간 확인
+            # 주문 직전 유의종목 확인
 
             warning = get_upbit_warning_for_auto_buy(
                 market
@@ -1737,25 +1668,20 @@ def auto_reserve_signals(rows):
 
             if warning is not False:
 
-                error_message = (
+                log.warning(
+                    "자동매수 차단 | %s | %s",
+                    market,
                     "유의종목"
                     if warning is True
                     else "유의 여부 확인 실패"
                 )
 
-                log.warning(
-                    "자동 시장가 매수 차단 | %s | %s",
-                    market,
-                    error_message
-                )
-
                 continue
 
             request_id = (
-                f"auto:{market}:{timeframe}:{signal_start}"
+                f"div:{market}:{timeframe}:"
+                f"{signal_type}:{pivot_key}"
             )
-
-            # ON/OFF 및 중복매수 동시 처리 방지
 
             with auto_buy_state_lock, order_db() as conn:
 
@@ -1773,82 +1699,23 @@ def auto_reserve_signals(rows):
                 if not setting or not setting["enabled"]:
                     return
 
-                # 확인 중 캔들이 변경되면 제외
-
                 if get_candle_start(
                     datetime.now(KST),
                     timeframe
                 ) != start:
                     continue
 
-                # ========================================
-                # 신규 추가
-                # 주문 직전 동일 종목 매수 기록 재확인
-                # ========================================
-
                 if has_existing_market_buy(conn, market):
-
-                    log.info(
-                        "자동매수 최종 중복 차단 | %s | "
-                        "기존 시장가 매수 기록 존재",
-                        market
-                    )
-
                     continue
 
-                exists = conn.execute("""
-                    SELECT 1
-                    FROM auto_buy_signals
-                    WHERE market = ?
-                      AND timeframe = ?
-                      AND signal_start = ?
-                """, (
+                if has_duplicate_auto_signal(
+                    conn,
                     market,
                     timeframe,
-                    signal_start
-                )).fetchone()
-
-                if exists:
-                    continue
-
-                exists = conn.execute("""
-                    SELECT 1
-                    FROM market_buy_requests
-                    WHERE market = ?
-                      AND timeframe = ?
-                      AND candle_start = ?
-                      AND stop_loss_mode = 'auto'
-                """, (
-                    market,
-                    timeframe,
-                    start_key
-                )).fetchone()
-
-                if exists:
-                    continue
-
-                # 기존 자동 예약매수 이력 중복 방지
-
-                exists = conn.execute("""
-                    SELECT 1
-                    FROM buy_reservations
-                    WHERE market = ?
-                      AND timeframe = ?
-                      AND candle_start = ?
-                      AND source = 'auto'
-                      AND status IN (
-                          'sending',
-                          'sent',
-                          'unknown',
-                          'interrupted'
-                      )
-                """, (
-                    market,
-                    timeframe,
-                    start_key
-                )).fetchone()
-
-                if exists:
+                    start_key,
+                    signal_type,
+                    pivot_key
+                ):
                     continue
 
                 request_time = kst()
@@ -1865,11 +1732,14 @@ def auto_reserve_signals(rows):
                         updated_at,
                         error_message,
                         stop_loss_ready,
-                        stop_loss_mode
+                        stop_loss_mode,
+                        signal_type,
+                        pivot_start
                     )
                     VALUES (
                         ?, ?, ?, ?, ?,
-                        'sending', ?, ?, NULL, 1, 'auto'
+                        'sending', ?, ?, NULL,
+                        1, 'auto', ?, ?
                     )
                 """, (
                     request_id,
@@ -1878,7 +1748,9 @@ def auto_reserve_signals(rows):
                     start_key,
                     AUTO_BUY_STOP_LOSS,
                     request_time,
-                    request_time
+                    request_time,
+                    signal_type,
+                    pivot_key
                 ))
 
                 if cursor.rowcount != 1:
@@ -1894,18 +1766,38 @@ def auto_reserve_signals(rows):
                 """, (
                     market,
                     timeframe,
-                    signal_start
+                    start_key
                 ))
 
-            # 신규 골든크로스 시장가 매수
+                conn.execute("""
+                    INSERT INTO divergence_buy_signals (
+                        market,
+                        timeframe,
+                        signal_type,
+                        pivot_start,
+                        confirmed_at,
+                        created_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?)
+                """, (
+                    market,
+                    timeframe,
+                    signal_type,
+                    pivot_key,
+                    start_key,
+                    request_time
+                ))
 
             log.info(
-                "자동 시장가 매수 실행 | %s | %s | "
-                "%s 신규 정배열 | 거래대금=%s | 손절률=%s%%",
+                "자동 시장가 매수 | %s | %s | %s | "
+                "가격=%s→%s | RSI=%.2f→%.2f | 손절=%s%%",
                 market,
                 timeframe,
-                cross_text,
-                row["volume_24h"],
+                DIVERGENCE_LABELS[signal_type],
+                signal["previous_price"],
+                signal["pivot_price"],
+                signal["previous_rsi"],
+                signal["pivot_rsi"],
                 AUTO_BUY_STOP_LOSS
             )
 
@@ -1913,8 +1805,6 @@ def auto_reserve_signals(rows):
                 market,
                 AUTO_BUY_STOP_LOSS
             )
-
-            completed_at = kst()
 
             with order_db() as conn:
 
@@ -1927,19 +1817,10 @@ def auto_reserve_signals(rows):
                       AND status = 'sending'
                 """, (
                     status,
-                    completed_at,
+                    kst(),
                     error_message,
                     request_id
                 ))
-
-            log.info(
-                "자동 시장가 매수 처리 완료 | %s | %s | "
-                "상태=%s | 손절률=%s%%",
-                market,
-                timeframe,
-                status,
-                AUTO_BUY_STOP_LOSS
-            )
 
 
 # =========================================================
@@ -1966,7 +1847,7 @@ def register_buy_reservation(
     if datetime.now(KST) >= end:
         raise HTTPException(
             status_code=400,
-            detail="이미 종료된 캔들입니다. 화면을 새로고침하세요."
+            detail="이미 종료된 캔들입니다."
         )
 
     validate_buy_market(market, timeframe)
@@ -1980,16 +1861,12 @@ def register_buy_reservation(
     if candle is None:
         raise HTTPException(
             status_code=404,
-            detail="현재 진행 캔들을 찾을 수 없습니다. 화면을 새로고침하세요."
+            detail="현재 진행 캔들을 찾을 수 없습니다."
         )
 
     open_price = number(candle.get("open"))
 
-    if (
-        open_price is None
-        or not math.isfinite(open_price)
-        or open_price <= 0
-    ):
+    if open_price is None or open_price <= 0:
         raise HTTPException(
             status_code=400,
             detail="캔들 시가 오류"
@@ -2060,15 +1937,6 @@ def register_buy_reservation(
                 detail="이미 예약 또는 처리된 캔들입니다."
             )
 
-    log.info(
-        "수동 예약매수 등록 | %s | %s | %s ~ %s | 손절률=%s%%",
-        market,
-        timeframe,
-        start_key,
-        end_key,
-        stop_loss
-    )
-
     return {
         "success": True,
         "message": "예약매수가 등록되었습니다.",
@@ -2094,8 +1962,6 @@ def cancel_buy_reservation(
         candle_start
     )
 
-    start_key = candle_time_key(start)
-
     with order_db() as conn:
 
         cursor = conn.execute("""
@@ -2111,21 +1977,14 @@ def cancel_buy_reservation(
             kst(),
             market,
             timeframe,
-            start_key
+            candle_time_key(start)
         ))
 
         if cursor.rowcount != 1:
             raise HTTPException(
                 status_code=409,
-                detail="취소 가능한 예약이 없거나 이미 전송 처리가 시작되었습니다."
+                detail="취소 가능한 예약이 없습니다."
             )
-
-    log.info(
-        "예약매수 취소 | %s | %s | %s",
-        market,
-        timeframe,
-        start_key
-    )
 
     return {
         "success": True,
@@ -2154,8 +2013,6 @@ def delete_market_buy_record(
             detail="매수 기록 식별자 오류"
         )
 
-    start_key = candle_time_key(start)
-
     with order_db() as conn:
 
         cursor = conn.execute("""
@@ -2173,7 +2030,7 @@ def delete_market_buy_record(
             request_id,
             market,
             timeframe,
-            start_key
+            candle_time_key(start)
         ))
 
         if cursor.rowcount != 1:
@@ -2181,13 +2038,6 @@ def delete_market_buy_record(
                 status_code=409,
                 detail="삭제 가능한 시장가 매수 기록이 없습니다."
             )
-
-    log.info(
-        "시장가 매수 기록 삭제 | %s | %s | %s",
-        market,
-        timeframe,
-        request_id
-    )
 
     return {
         "success": True,
@@ -2209,8 +2059,6 @@ def delete_reservation_record(
         candle_start
     )
 
-    start_key = candle_time_key(start)
-
     with order_db() as conn:
 
         cursor = conn.execute("""
@@ -2226,7 +2074,7 @@ def delete_reservation_record(
             kst(),
             market,
             timeframe,
-            start_key
+            candle_time_key(start)
         ))
 
         if cursor.rowcount != 1:
@@ -2235,13 +2083,6 @@ def delete_reservation_record(
                 detail="삭제 가능한 예약매수 기록이 없습니다."
             )
 
-    log.info(
-        "예약매수 기록 삭제 | %s | %s | %s",
-        market,
-        timeframe,
-        start_key
-    )
-
     return {
         "success": True,
         "message": "예약매수 기록을 삭제했습니다."
@@ -2249,10 +2090,11 @@ def delete_reservation_record(
 
 
 # =========================================================
-# 예약매수 상태 조회
+# 예약 및 시장가 매수 기록 조회
 # =========================================================
 
 def get_reservation_states():
+
     with order_db() as conn:
 
         rows = conn.execute("""
@@ -2271,6 +2113,7 @@ def get_reservation_states():
 
 
 def get_pending_reservations():
+
     now = candle_time_key(
         datetime.now(KST) - timedelta(
             seconds=RESERVATION_CLOSE_DELAY
@@ -2291,11 +2134,8 @@ def get_pending_reservations():
     return [dict(row) for row in rows]
 
 
-# =========================================================
-# 시장가 매수 전체 기록 조회
-# =========================================================
-
 def get_market_buy_records():
+
     with order_db() as conn:
 
         rows = conn.execute("""
@@ -2313,6 +2153,7 @@ def get_market_buy_records():
 # =========================================================
 
 def execute_buy_reservation(reservation):
+
     market = reservation["market"]
     timeframe = reservation["timeframe"]
 
@@ -2326,27 +2167,7 @@ def execute_buy_reservation(reservation):
 
     source = reservation.get("source", "manual")
 
-    if source == "auto":
-
-        with order_db() as conn:
-
-            conn.execute("""
-                UPDATE buy_reservations
-                SET status = 'cancelled',
-                    updated_at = ?,
-                    error_message = NULL
-                WHERE market = ?
-                  AND timeframe = ?
-                  AND candle_start = ?
-                  AND source = 'auto'
-                  AND status = 'pending'
-            """, (
-                kst(),
-                market,
-                timeframe,
-                start_key
-            ))
-
+    if source != "manual":
         return
 
     if datetime.now(KST) < end + timedelta(
@@ -2355,6 +2176,7 @@ def execute_buy_reservation(reservation):
         return
 
     selected_stop_loss = reservation.get("stop_loss")
+
     final_change = None
 
     if selected_stop_loss is None:
@@ -2367,14 +2189,16 @@ def execute_buy_reservation(reservation):
                 start
             )
 
-            final_change = round(candle["change"], 2)
+            final_change = round(
+                candle["change"],
+                2
+            )
 
         except Exception as e:
 
             log.warning(
-                "예약 캔들 조회 실패 | %s | %s | %s",
+                "예약매수 캔들 조회 실패 | %s | %s",
                 market,
-                timeframe,
                 e
             )
 
@@ -2438,20 +2262,13 @@ def execute_buy_reservation(reservation):
         if cursor.rowcount != 1:
             return
 
-    log.info(
-        "수동 예약매수 실행 | %s | %s | 손절률=%s%%",
-        market,
-        timeframe,
-        stop_loss
-    )
-
     if selected_stop_loss is not None and (
         stop_loss is None
         or stop_loss not in STOP_LOSS_OPTIONS
     ):
 
         status = "failed"
-        error_message = "저장된 손절률 오류: 매수 미전송"
+        error_message = "저장된 손절률 오류"
 
     else:
 
@@ -2484,20 +2301,13 @@ def execute_buy_reservation(reservation):
             source
         ))
 
-    log.info(
-        "예약매수 처리 완료 | %s | %s | %s | 상태=%s",
-        source,
-        market,
-        timeframe,
-        status
-    )
-
 
 # =========================================================
-# 수동 예약매수 감시 스레드
+# 예약매수 감시 스레드
 # =========================================================
 
 def reservation_worker():
+
     log.info("수동 예약매수 감시 시작")
 
     while True:
@@ -2510,9 +2320,7 @@ def reservation_worker():
                 and ORDER_DASHBOARD_PASSWORD
             ):
 
-                reservations = get_pending_reservations()
-
-                for reservation in reservations:
+                for reservation in get_pending_reservations():
 
                     try:
                         execute_buy_reservation(reservation)
@@ -2533,7 +2341,7 @@ def reservation_worker():
 
 
 # =========================================================
-# 시장가 매수 요청 기록 저장
+# 수동 시장가 매수 기록 생성
 # =========================================================
 
 def create_market_buy_request(
@@ -2543,6 +2351,7 @@ def create_market_buy_request(
     candle_start,
     stop_loss
 ):
+
     if not request_id or len(request_id) > 128:
         raise HTTPException(
             status_code=400,
@@ -2584,25 +2393,12 @@ def create_market_buy_request(
         if cursor.rowcount != 1:
             raise HTTPException(
                 status_code=409,
-                detail="이미 처리 중이거나 처리된 매수 요청입니다."
+                detail="이미 처리된 매수 요청입니다."
             )
 
-    log.info(
-        "시장가 매수 요청 기록 | %s | %s | "
-        "캔들=%s | 요청시간=%s | 손절률=%s%%",
-        market,
-        timeframe,
-        candle_time_key(candle_start),
-        request_time,
-        stop_loss
-    )
-
-
-# =========================================================
-# 시장가 매수 준비 실패 기록
-# =========================================================
 
 def fail_market_buy_request(request_id, error_message):
+
     with order_db() as conn:
 
         conn.execute("""
@@ -2630,6 +2426,7 @@ def execute_market_buy(
     request_id,
     stop_loss
 ):
+
     stop_loss = validate_stop_loss(stop_loss)
 
     validate_candle_time(
@@ -2682,16 +2479,8 @@ def execute_market_buy(
         if cursor.rowcount != 1:
             raise HTTPException(
                 status_code=409,
-                detail="매수 요청 상태가 변경되었습니다. 매수 미전송"
+                detail="매수 요청 상태가 변경되었습니다."
             )
-
-    log.info(
-        "시장가 매수 | %s | %s | 손절률=%s%% | 전송시간=%s",
-        market,
-        timeframe,
-        stop_loss,
-        kst()
-    )
 
     status, error_message = send_buy_webhook(
         market,
@@ -2716,13 +2505,6 @@ def execute_market_buy(
             request_id
         ))
 
-    log.info(
-        "시장가 매수 처리 완료 | %s | 상태=%s | 손절률=%s%%",
-        market,
-        status,
-        stop_loss
-    )
-
     if status != "sent":
         raise HTTPException(
             status_code=400,
@@ -2741,7 +2523,7 @@ def execute_market_buy(
 
 
 # =========================================================
-# 매수 버튼 요청 모델
+# 매수 API 요청 모델
 # =========================================================
 
 class BuyActionRequest(BaseModel):
@@ -2767,6 +2549,7 @@ def buy_action(
     authenticated: bool = Depends(require_order_auth),
     x_order_action: str = Header(default="")
 ):
+
     if x_order_action != "1":
         raise HTTPException(
             status_code=403,
@@ -2780,7 +2563,6 @@ def buy_action(
         )
 
     if data.action == "cancel":
-
         return cancel_buy_reservation(
             data.market,
             data.timeframe,
@@ -2788,7 +2570,6 @@ def buy_action(
         )
 
     if data.action == "delete_market":
-
         return delete_market_buy_record(
             data.market,
             data.timeframe,
@@ -2797,7 +2578,6 @@ def buy_action(
         )
 
     if data.action == "delete_reservation":
-
         return delete_reservation_record(
             data.market,
             data.timeframe,
@@ -2811,7 +2591,6 @@ def buy_action(
         )
 
     if data.action == "market":
-
         return execute_market_buy(
             data.market,
             data.timeframe,
@@ -2821,7 +2600,6 @@ def buy_action(
         )
 
     if data.action == "reserve":
-
         return register_buy_reservation(
             data.market,
             data.timeframe,
@@ -2835,16 +2613,13 @@ def buy_action(
     )
 
 
-# =========================================================
-# 자동 시장가 매수 ON / OFF API
-# =========================================================
-
 @app.post("/auto_buy_toggle")
 def auto_buy_toggle(
     data: AutoBuyRequest,
     authenticated: bool = Depends(require_order_auth),
     x_order_action: str = Header(default="")
 ):
+
     if x_order_action != "1":
         raise HTTPException(
             status_code=403,
@@ -2854,7 +2629,7 @@ def auto_buy_toggle(
     if data.enabled not in (0, 1):
         raise HTTPException(
             status_code=400,
-            detail="자동매수 ON/OFF 설정 오류"
+            detail="자동매수 설정 오류"
         )
 
     if data.enabled and (
@@ -2876,6 +2651,7 @@ def auto_buy_toggle(
 # =========================================================
 
 def get_upbit_market_status(market_info):
+
     event = market_info.get("market_event") or {}
 
     if not isinstance(event, dict):
@@ -2901,7 +2677,7 @@ def get_upbit_market_status(market_info):
 
 
 # =========================================================
-# 업비트 마켓 조회
+# 업비트 마켓 전체 조회
 # =========================================================
 
 def get_upbit_markets():
@@ -2922,6 +2698,7 @@ def get_upbit_markets():
     }
 
     markets = list(market_map)
+
     result = []
 
     for i in range(0, len(markets), 100):
@@ -2946,19 +2723,22 @@ def get_upbit_markets():
 
                 result.append({
                     "market": market,
+
                     "current_price": float(
                         x["trade_price"]
                     ),
+
                     "volume_24h": float(
                         x["acc_trade_price_24h"]
                     ),
+
                     "market_status": get_upbit_market_status(
                         market_map.get(market, {})
                     )
                 })
 
             except Exception:
-                pass
+                continue
 
     latest_upbit_markets = [
         x["market"] for x in result
@@ -2976,6 +2756,7 @@ def get_upbit_candles(
     timeframe,
     count=CANDLE_HISTORY_COUNT
 ):
+
     if timeframe == "1d":
 
         endpoint = "https://api.upbit.com/v1/candles/days"
@@ -2998,7 +2779,10 @@ def get_upbit_candles(
 
     while len(rows) < count:
 
-        batch = min(count - len(rows), 200)
+        batch = min(
+            count - len(rows),
+            200
+        )
 
         params = {
             "market": market,
@@ -3039,7 +2823,7 @@ def get_upbit_candles(
                 })
 
             except Exception:
-                pass
+                continue
 
         if len(data) < batch:
             break
@@ -3065,6 +2849,7 @@ def get_upbit_minute_candles(
     unit,
     count=CANDLE_HISTORY_COUNT
 ):
+
     timeframe = {
         15: "15m",
         60: "1h",
@@ -3105,6 +2890,7 @@ def get_daily_dataframe(market):
 # =========================================================
 
 def calculate_volume_periods(df, strict=False):
+
     result = empty_volume()
 
     if df is None or df.empty:
@@ -3133,7 +2919,9 @@ def calculate_volume_periods(df, strict=False):
         "volume_24h": (24, 0)
     }
 
-    for key, (start_hours, end_hours) in periods.items():
+    for key, hours in periods.items():
+
+        start_hours, end_hours = hours
 
         if not strict and key == "volume_24h":
             continue
@@ -3154,19 +2942,11 @@ def calculate_volume_periods(df, strict=False):
         if selected.empty:
             continue
 
-        if strict:
-
-            if (
-                len(selected) != 24
-                or selected["trade_value"].isna().any()
-            ):
-
-                log.warning(
-                    "거래대금 데이터 부족: %s",
-                    key
-                )
-
-                continue
+        if strict and (
+            len(selected) != 24
+            or selected["trade_value"].isna().any()
+        ):
+            continue
 
         result[key] = float(
             selected["trade_value"]
@@ -3178,6 +2958,7 @@ def calculate_volume_periods(df, strict=False):
 
 
 def calculate_volume_from_1h_candles(market):
+
     df = get_cached_dataframe(
         market,
         "volume_1h_73",
@@ -3200,6 +2981,7 @@ def update_current_candle(
     current_start,
     price
 ):
+
     if df is None or df.empty or price is None:
         return df
 
@@ -3207,6 +2989,7 @@ def update_current_candle(
         return df
 
     idx = df.index[-1]
+
     price = float(price)
 
     df.loc[idx, "close"] = price
@@ -3225,10 +3008,11 @@ def update_current_candle(
 
 
 # =========================================================
-# RSI / EMA 계산
+# RSI 계산
 # =========================================================
 
 def calculate_rsi(close_series, period=14):
+
     if close_series is None:
         return pd.Series(dtype=float)
 
@@ -3282,7 +3066,12 @@ def calculate_rsi(close_series, period=14):
     return rsi
 
 
+# =========================================================
+# EMA 계산
+# =========================================================
+
 def calculate_ema(close_series, period):
+
     if close_series is None:
         return pd.Series(dtype=float)
 
@@ -3297,48 +3086,11 @@ def calculate_ema(close_series, period):
 
 
 # =========================================================
-# 자동매수 EMA 상태 계산
-# =========================================================
-
-def apply_auto_buy_ema_states(periods, ema_map):
-
-    for fast_period, slow_period in get_ema_pairs():
-
-        fast_ema = ema_map[fast_period]
-        slow_ema = ema_map[slow_period]
-
-        suffix = f"{fast_period}_{slow_period}"
-
-        for i, candle in enumerate(periods):
-
-            fast = number(fast_ema.iloc[i])
-            slow = number(slow_ema.iloc[i])
-
-            if (
-                fast is None
-                or slow is None
-                or not math.isfinite(fast)
-                or not math.isfinite(slow)
-            ):
-                above = None
-
-            else:
-                above = bool(fast > slow)
-
-            candle.update({
-                f"auto_buy_ema_fast_{suffix}": fast,
-                f"auto_buy_ema_slow_{suffix}": slow,
-                f"auto_buy_ema_above_{suffix}": above
-            })
-
-    return periods
-
-
-# =========================================================
-# RSI 상승 / 하락 돌파 판정
+# RSI 상승 / 하락 돌파 표시
 # =========================================================
 
 def apply_rsi_breakout_signals(periods, rsi):
+
     previous_rsi = rsi.shift(1)
 
     valid = previous_rsi.notna() & rsi.notna()
@@ -3370,10 +3122,11 @@ def apply_rsi_breakout_signals(periods, rsi):
 
 
 # =========================================================
-# EMA 정배열 / 역배열 판정
+# EMA 정배열 / 역배열
 # =========================================================
 
 def get_alignment_direction(values):
+
     if not values or len(values) < 2:
         return None
 
@@ -3398,6 +3151,7 @@ def get_alignment_direction(values):
 
 
 def check_ema_alignment_values(values):
+
     if (
         USE_EMA_BULLISH_ALIGNMENT != "Y"
         and USE_EMA_BEARISH_ALIGNMENT != "Y"
@@ -3423,8 +3177,9 @@ def check_ema_alignment_values(values):
 # =========================================================
 
 def apply_ema_alignment_counters(periods, ema_map):
+
     enabled = [
-        ema_map[period]
+        ema_map[period].tolist()
         for _, period, use in get_ema_settings()
         if use == "Y"
     ]
@@ -3435,7 +3190,7 @@ def apply_ema_alignment_counters(periods, ema_map):
     for i, candle in enumerate(periods):
 
         direction = get_alignment_direction([
-            series.iloc[i]
+            series[i]
             for series in enabled
         ])
 
@@ -3468,73 +3223,418 @@ def apply_ema_alignment_counters(periods, ema_map):
 
 
 # =========================================================
-# EMA 골든크로스 / 데드크로스
+# RSI 다이버전스 핵심 계산
 # =========================================================
 
-def apply_ema_cross_signals(periods, ema_map):
+def is_confirmed_pivot_low(
+    candles,
+    index,
+    left,
+    right
+):
 
-    for fast, slow in get_ema_pairs():
+    if index < left:
+        return False
 
-        fast_ema = ema_map[fast]
-        slow_ema = ema_map[slow]
+    if index + right >= len(candles):
+        return False
 
-        golden = (
-            (fast_ema.shift(1) <= slow_ema.shift(1))
-            & (fast_ema > slow_ema)
+    center = candles[index]["low"]
+
+    left_values = [
+        candles[i]["low"]
+        for i in range(index - left, index)
+    ]
+
+    right_values = [
+        candles[i]["low"]
+        for i in range(index + 1, index + right + 1)
+    ]
+
+    return (
+        all(center < value for value in left_values)
+        and all(center < value for value in right_values)
+    )
+
+
+def is_confirmed_pivot_high(
+    candles,
+    index,
+    left,
+    right
+):
+
+    if index < left:
+        return False
+
+    if index + right >= len(candles):
+        return False
+
+    center = candles[index]["high"]
+
+    left_values = [
+        candles[i]["high"]
+        for i in range(index - left, index)
+    ]
+
+    right_values = [
+        candles[i]["high"]
+        for i in range(index + 1, index + right + 1)
+    ]
+
+    return (
+        all(center > value for value in left_values)
+        and all(center > value for value in right_values)
+    )
+
+
+# =========================================================
+# 캔들 연속성 확인
+# =========================================================
+
+def are_candles_continuous(
+    candles,
+    start_index,
+    end_index
+):
+
+    for i in range(start_index + 1, end_index + 1):
+
+        if candles[i - 1]["end"] != candles[i]["start"]:
+            return False
+
+    return True
+
+
+# =========================================================
+# 다이버전스 생성
+# =========================================================
+
+def create_divergence_signal(
+    signal_type,
+    previous,
+    current,
+    confirmation,
+    price_key
+):
+
+    return {
+        "type": signal_type,
+
+        "label": DIVERGENCE_LABELS[signal_type],
+
+        "previous_start": previous["start"],
+
+        "pivot_start": current["start"],
+
+        "confirmation_start": confirmation["start"],
+
+        "confirmed_at": confirmation["end"],
+
+        "previous_price": previous[price_key],
+
+        "pivot_price": current[price_key],
+
+        "previous_rsi": previous["rsi"],
+
+        "pivot_rsi": current["rsi"]
+    }
+
+
+# =========================================================
+# 일반 / 히든 다이버전스 확정 판정
+# 진행 중인 봉 제외
+# =========================================================
+
+def apply_rsi_divergence_signals(
+    periods,
+    timeframe,
+    now=None
+):
+
+    if now is None:
+        now = datetime.now(KST)
+
+    left = DIVERGENCE_LEFT
+    right = DIVERGENCE_RIGHT
+
+    enabled = set(
+        get_enabled_divergences()
+    )
+
+    for candle in periods:
+
+        candle["divergences"] = []
+        candle["pivot_divergences"] = []
+
+        candle["pivot_low"] = False
+        candle["pivot_high"] = False
+
+    # 마감된 캔들만 사용
+
+    closed = [
+        candle
+        for candle in periods
+        if candle["end"] <= now
+    ]
+
+    result = {
+        "last_closed_start": (
+            closed[-1]["start"] if closed else None
+        ),
+
+        "recent_divergences": [],
+
+        "latest_confirmed_divergences": [],
+
+        "all_divergences": []
+    }
+
+    if (
+        left < 1
+        or right < 1
+        or DIVERGENCE_LOOKBACK < left + right + 1
+    ):
+        return result
+
+    if len(closed) < left + right + 1:
+        return result
+
+    previous_low_index = None
+    previous_high_index = None
+
+    all_signals = []
+
+    # 50봉 탐색 범위와 최근 신호 표시 범위를 함께 확보
+
+    scan_start = max(
+        left,
+        len(closed)
+        - DIVERGENCE_LOOKBACK
+        - DIVERGENCE_SIGNAL_CANDLES
+        - right
+    )
+
+    for i in range(
+        scan_start,
+        len(closed) - right
+    ):
+
+        current = closed[i]
+
+        confirmation_index = i + right
+
+        confirmation = closed[confirmation_index]
+
+        current_rsi = number(
+            current.get("rsi")
         )
 
-        death = (
-            (fast_ema.shift(1) >= slow_ema.shift(1))
-            & (fast_ema < slow_ema)
-        )
+        if current_rsi is None:
+            continue
 
-        for i, candle in enumerate(periods):
+        # 좌측 및 우측 캔들 연속성 확인
 
-            g = bool(golden.iloc[i])
-            d = bool(death.iloc[i])
+        if not are_candles_continuous(
+            closed,
+            i - left,
+            i + right
+        ):
+            continue
 
-            above = bool(
-                fast_ema.iloc[i] > slow_ema.iloc[i]
-            )
+        # ================================================
+        # 저점 다이버전스
+        # ================================================
 
-            below = bool(
-                fast_ema.iloc[i] < slow_ema.iloc[i]
-            )
+        if is_confirmed_pivot_low(
+            closed,
+            i,
+            left,
+            right
+        ):
 
-            suffix = f"{fast}_{slow}"
+            current["pivot_low"] = True
 
-            candle.update({
-                f"ema_golden_cross_{suffix}": g,
-                f"ema_death_cross_{suffix}": d,
+            if previous_low_index is not None:
 
-                f"ema_golden_cross_progress_{suffix}":
-                    above and not g,
+                previous = closed[previous_low_index]
 
-                f"ema_death_cross_progress_{suffix}":
-                    below and not d,
+                previous_rsi = number(
+                    previous.get("rsi")
+                )
 
-                f"ema_bullish_alignment_{suffix}":
-                    above
-            })
+                within_lookback = (
+                    confirmation_index
+                    - previous_low_index
+                    < DIVERGENCE_LOOKBACK
+                )
 
-    return periods
+                continuous = are_candles_continuous(
+                    closed,
+                    previous_low_index,
+                    confirmation_index
+                )
+
+                signal_type = None
+
+                if (
+                    previous_rsi is not None
+                    and within_lookback
+                    and continuous
+                ):
+
+                    # 일반 상승
+                    # 가격 저점 하락 + RSI 저점 상승
+
+                    if (
+                        current["low"] < previous["low"]
+                        and current_rsi > previous_rsi
+                    ):
+                        signal_type = "bullish"
+
+                    # 히든 상승
+                    # 가격 저점 상승 + RSI 저점 하락
+
+                    elif (
+                        current["low"] > previous["low"]
+                        and current_rsi < previous_rsi
+                    ):
+                        signal_type = "hidden_bullish"
+
+                if signal_type in enabled:
+
+                    signal = create_divergence_signal(
+                        signal_type,
+                        previous,
+                        current,
+                        confirmation,
+                        "low"
+                    )
+
+                    # 실제 신호가 확정된 캔들에 표시
+
+                    confirmation["divergences"].append(
+                        signal
+                    )
+
+                    current["pivot_divergences"].append(
+                        signal
+                    )
+
+                    all_signals.append(signal)
+
+            previous_low_index = i
+
+        # ================================================
+        # 고점 다이버전스
+        # ================================================
+
+        if is_confirmed_pivot_high(
+            closed,
+            i,
+            left,
+            right
+        ):
+
+            current["pivot_high"] = True
+
+            if previous_high_index is not None:
+
+                previous = closed[previous_high_index]
+
+                previous_rsi = number(
+                    previous.get("rsi")
+                )
+
+                within_lookback = (
+                    confirmation_index
+                    - previous_high_index
+                    < DIVERGENCE_LOOKBACK
+                )
+
+                continuous = are_candles_continuous(
+                    closed,
+                    previous_high_index,
+                    confirmation_index
+                )
+
+                signal_type = None
+
+                if (
+                    previous_rsi is not None
+                    and within_lookback
+                    and continuous
+                ):
+
+                    # 일반 하락
+                    # 가격 고점 상승 + RSI 고점 하락
+
+                    if (
+                        current["high"] > previous["high"]
+                        and current_rsi < previous_rsi
+                    ):
+                        signal_type = "bearish"
+
+                    # 히든 하락
+                    # 가격 고점 하락 + RSI 고점 상승
+
+                    elif (
+                        current["high"] < previous["high"]
+                        and current_rsi > previous_rsi
+                    ):
+                        signal_type = "hidden_bearish"
+
+                if signal_type in enabled:
+
+                    signal = create_divergence_signal(
+                        signal_type,
+                        previous,
+                        current,
+                        confirmation,
+                        "high"
+                    )
+
+                    confirmation["divergences"].append(
+                        signal
+                    )
+
+                    current["pivot_divergences"].append(
+                        signal
+                    )
+
+                    all_signals.append(signal)
+
+            previous_high_index = i
+
+    result["all_divergences"] = all_signals
+
+    # 최근 6개 확정봉 기준 SIGNAL 표시
+
+    recent_closed = closed[
+        -DIVERGENCE_SIGNAL_CANDLES:
+    ]
+
+    result["recent_divergences"] = [
+        signal
+        for candle in recent_closed
+        for signal in candle["divergences"]
+    ]
+
+    # 자동매수는 가장 최근 확정봉의 신호만 사용
+
+    result["latest_confirmed_divergences"] = list(
+        closed[-1]["divergences"]
+    )
+
+    return result
 
 
 # =========================================================
 # 개별 캔들 모양
 # =========================================================
 
-BULLISH_HIGHLIGHT_PATTERNS = [
-    "장대양봉"
-]
-
-BEARISH_HIGHLIGHT_PATTERNS = [
-    "장대음봉",
-    "음수도지"
-]
-
-
 def get_candle_patterns(previous, current):
+
     if current is None:
         return []
 
@@ -3553,11 +3653,13 @@ def get_candle_patterns(previous, current):
         return []
 
     body = abs(c - o)
+
     ratio = body / candle_range
 
     patterns = []
 
     if ratio <= 0.10:
+
         patterns.append(
             "양수도지" if c >= o else "음수도지"
         )
@@ -3602,15 +3704,20 @@ def get_candle_patterns(previous, current):
 def build_timeframe_periods(
     df,
     timeframe,
-    current_price=None
+    current_price=None,
+    now=None
 ):
+
     if df is None or df.empty:
         return []
+
+    if now is None:
+        now = datetime.now(KST)
 
     df = sort_dataframe(df)
 
     current_start = get_candle_start(
-        datetime.now(KST),
+        now,
         timeframe
     )
 
@@ -3630,11 +3737,13 @@ def build_timeframe_periods(
         active = start == current_start
 
         if active and current_price is not None:
+
             c = float(current_price)
             h = max(h, c)
             l = min(l, c)
 
         periods.append({
+
             "start": start,
 
             "end": start + timedelta(
@@ -3670,11 +3779,17 @@ def build_timeframe_periods(
 # =========================================================
 
 def empty_analysis(timeframe):
+
     return {
+
         "timeframe": timeframe,
+
         "periods": [],
+
         "last_three_patterns": [],
+
         "rsi_values": [],
+
         "rsi_range_pass": False,
 
         "ema5": None,
@@ -3689,23 +3804,35 @@ def empty_analysis(timeframe):
         "ema_bearish_alignment_count": 0,
 
         "signal_pass": False,
+
         "pattern_signal": False,
         "current_signal": False,
         "previous_signal": False,
-        "signal_change": None,
-        "signal_period": None,
-        "signal_reason": None,
 
         "previous_pattern": [],
         "current_pattern": [],
-        "previous_bullish_engulfing": False,
-        "current_bullish_engulfing": False,
 
         "consecutive_bullish": 0,
         "consecutive_bearish": 0,
         "consecutive_bullish_candles": 0,
 
-        "realtime_below_ema5": False
+        "last_closed_start": None,
+
+        "recent_divergences": [],
+
+        "latest_confirmed_divergences": [],
+
+        "all_divergences": [],
+
+        "divergence_pass": False,
+
+        "bullish_divergence": False,
+
+        "bearish_divergence": False,
+
+        "hidden_bullish_divergence": False,
+
+        "hidden_bearish_divergence": False
     }
 
 
@@ -3714,26 +3841,32 @@ def empty_analysis(timeframe):
 # =========================================================
 
 def analyze_candles(df, timeframe, price=None):
+
     result = empty_analysis(timeframe)
 
     if df is None or df.empty:
         return result
 
+    now = datetime.now(KST)
+
     df = sort_dataframe(df)
+
+    current_start = get_candle_start(
+        now,
+        timeframe
+    )
 
     df = update_current_candle(
         df,
-        get_candle_start(
-            datetime.now(KST),
-            timeframe
-        ),
+        current_start,
         price
     )
 
     periods = build_timeframe_periods(
         df,
         timeframe,
-        price
+        price,
+        now
     )
 
     if not periods:
@@ -3746,9 +3879,6 @@ def analyze_candles(df, timeframe, price=None):
         for _, period, _ in get_ema_settings()
     }
 
-    for fast, slow in get_ema_pairs():
-        ema_periods.update((fast, slow))
-
     ema_map = {
         period: calculate_ema(close, period)
         for period in ema_periods
@@ -3759,10 +3889,12 @@ def analyze_candles(df, timeframe, price=None):
         RSI_PERIOD
     )
 
+    rsi_list = rsi.tolist()
+
     for i, candle in enumerate(periods):
 
         candle["rsi"] = number(
-            rsi.iloc[i]
+            rsi_list[i]
         )
 
         candle["patterns"] = get_candle_patterns(
@@ -3770,10 +3902,57 @@ def analyze_candles(df, timeframe, price=None):
             candle
         )
 
-    apply_rsi_breakout_signals(periods, rsi)
-    apply_ema_alignment_counters(periods, ema_map)
-    apply_ema_cross_signals(periods, ema_map)
-    apply_auto_buy_ema_states(periods, ema_map)
+    apply_rsi_breakout_signals(
+        periods,
+        rsi
+    )
+
+    apply_ema_alignment_counters(
+        periods,
+        ema_map
+    )
+
+    # RSI 다이버전스 확정 판정
+
+    divergence_result = apply_rsi_divergence_signals(
+        periods,
+        timeframe,
+        now
+    )
+
+    result.update(divergence_result)
+
+    recent_divergences = (
+        divergence_result["recent_divergences"]
+    )
+
+    recent_types = {
+        signal["type"]
+        for signal in recent_divergences
+    }
+
+    result.update({
+
+        "divergence_pass": bool(
+            recent_divergences
+        ),
+
+        "bullish_divergence": (
+            "bullish" in recent_types
+        ),
+
+        "bearish_divergence": (
+            "bearish" in recent_types
+        ),
+
+        "hidden_bullish_divergence": (
+            "hidden_bullish" in recent_types
+        ),
+
+        "hidden_bearish_divergence": (
+            "hidden_bearish" in recent_types
+        )
+    })
 
     latest = periods[-1]
 
@@ -3806,6 +3985,7 @@ def analyze_candles(df, timeframe, price=None):
     )
 
     def consecutive_count(condition):
+
         count = 0
 
         for candle in reversed(periods):
@@ -3818,7 +3998,9 @@ def analyze_candles(df, timeframe, price=None):
         return count
 
     result.update({
+
         "periods": recent,
+
         "last_three_patterns": recent,
 
         "rsi_values": [
@@ -3842,6 +4024,7 @@ def analyze_candles(df, timeframe, price=None):
         ),
 
         "current_signal": current_bullish,
+
         "previous_signal": previous_bullish,
 
         "pattern_signal": (
@@ -3881,6 +4064,7 @@ def get_timeframe_dataframe(
     timeframe,
     price=None
 ):
+
     df = get_cached_dataframe(
         market,
         timeframe,
@@ -3905,6 +4089,7 @@ def analyze_signal_candles(
     price,
     timeframe
 ):
+
     df = get_timeframe_dataframe(
         market,
         timeframe,
@@ -3923,6 +4108,7 @@ def analyze_signal_candles(
 # =========================================================
 
 def analyze_daily_change(market, price):
+
     result = {
         "change": None,
         "periods": [],
@@ -3941,9 +4127,11 @@ def analyze_daily_change(market, price):
         return result
 
     result["periods"] = periods
+
     result["change"] = periods[-1]["change"]
 
     try:
+
         result.update(
             calculate_volume_from_1h_candles(
                 market
@@ -3951,6 +4139,7 @@ def analyze_daily_change(market, price):
         )
 
     except Exception as e:
+
         log.warning(
             "%s 거래대금 오류: %s",
             market,
@@ -3961,16 +4150,18 @@ def analyze_daily_change(market, price):
 
 
 # =========================================================
-# SIGNAL 활성 조건
+# SIGNAL 조건 설정
 # =========================================================
 
 def get_signal_conditions():
-    combinations = ", ".join(
-        f"EMA{fast}↔EMA{slow}"
-        for fast, slow in get_ema_pairs()
+
+    divergence_text = " / ".join(
+        DIVERGENCE_LABELS[key]
+        for key in get_enabled_divergences()
     )
 
     return [
+
         (
             "daily_change",
             f"당일 변동률 > {DAILY_CHANGE_MIN:.2f}%",
@@ -3979,9 +4170,8 @@ def get_signal_conditions():
 
         (
             "rsi_range",
-            f"최근 {DISPLAY_CANDLE_COUNT}개 봉 중 "
-            f"RSI {RSI_RANGE_MAX} 상승 돌파 또는 "
-            f"RSI {RSI_RANGE_MIN} 하락 돌파 1회 이상",
+            f"RSI {RSI_RANGE_MAX} 상승 또는 "
+            f"{RSI_RANGE_MIN} 하락 돌파",
             USE_SIGNAL_RSI_RANGE
         ),
 
@@ -4000,11 +4190,10 @@ def get_signal_conditions():
         ),
 
         (
-            "ema_bullish_candle",
-            f"최근 {DISPLAY_CANDLE_COUNT}개 봉 중 "
-            f"골든크로스 실제 발생 1회 이상 "
-            f"({combinations})",
-            USE_SIGNAL_EMA_BEARISH_BULLISH
+            "divergence",
+            f"최근 {DIVERGENCE_SIGNAL_CANDLES}개 확정봉 "
+            f"RSI 다이버전스 ({divergence_text})",
+            USE_SIGNAL_DIVERGENCE
         ),
 
         (
@@ -4016,6 +4205,7 @@ def get_signal_conditions():
 
 
 def get_signal_condition_keys():
+
     return [
         key
         for key, _, use in get_signal_conditions()
@@ -4031,10 +4221,12 @@ def get_signal_condition_checks(
     row,
     analysis=None
 ):
+
     if analysis is None:
         analysis = row
 
     daily = number(row.get("daily_change"))
+
     volume = number(row.get("volume_24h"))
 
     previous_volume = number(
@@ -4049,10 +4241,7 @@ def get_signal_condition_checks(
         any(
             candle.get("rsi_bullish_breakout") is True
             or candle.get("rsi_bearish_breakout") is True
-
-            for candle in candles[
-                -DISPLAY_CANDLE_COUNT:
-            ]
+            for candle in candles
         )
         if candles else None
     )
@@ -4067,6 +4256,7 @@ def get_signal_condition_checks(
         USE_EMA_BULLISH_ALIGNMENT != "Y"
         and USE_EMA_BEARISH_ALIGNMENT != "Y"
     ):
+
         alignment = True
 
     elif len(enabled_emas) < 2:
@@ -4097,7 +4287,19 @@ def get_signal_condition_checks(
         and USE_EMA_BEARISH_ALIGNMENT == "Y"
     )
 
+    divergence_types = set(
+        get_enabled_divergences()
+    )
+
+    divergence_pass = any(
+        signal["type"] in divergence_types
+        for signal in analysis.get(
+            "recent_divergences", []
+        )
+    )
+
     checks = {
+
         "daily_change": (
             daily > DAILY_CHANGE_MIN
             if daily is not None
@@ -4120,44 +4322,29 @@ def get_signal_condition_checks(
             and ALIGNMENT_SIGNAL_MIN_CANDLES
             <= count
             <= ALIGNMENT_SIGNAL_MAX_CANDLES
-        )
+        ),
+
+        "divergence": bool(divergence_pass)
     }
 
-    cross_results = []
+    for signal_type in DIVERGENCE_LABELS:
 
-    for fast, slow in get_ema_pairs():
-
-        key = f"ema_cross_{fast}_{slow}"
-
-        checks[key] = (
-            any(
-                candle.get(
-                    f"ema_golden_cross_{fast}_{slow}"
-                ) is True
-                for candle in candles
+        checks[signal_type] = any(
+            signal["type"] == signal_type
+            for signal in analysis.get(
+                "recent_divergences", []
             )
-            if candles else None
         )
-
-        cross_results.append(
-            checks[key]
-        )
-
-    checks["ema_bullish_candle"] = (
-        any(
-            v is True
-            for v in cross_results
-        )
-        if candles else None
-    )
 
     return checks
 
 
 def evaluate_row_signal(row):
+
     keys = get_signal_condition_keys()
 
     passed_timeframes = []
+
     timeframe_checks = {}
 
     for timeframe in get_active_timeframes():
@@ -4167,7 +4354,9 @@ def evaluate_row_signal(row):
         ).get(timeframe)
 
         if not analysis:
+
             timeframe_checks[timeframe] = {}
+
             continue
 
         checks = get_signal_condition_checks(
@@ -4177,14 +4366,23 @@ def evaluate_row_signal(row):
 
         timeframe_checks[timeframe] = checks
 
-        if keys and all(
-            checks.get(key) is True
-            for key in keys
-        ):
+        passed = bool(
+            keys
+            and all(
+                checks.get(key) is True
+                for key in keys
+            )
+        )
+
+        analysis["signal_pass"] = passed
+
+        if passed:
             passed_timeframes.append(timeframe)
 
     row["timeframe_checks"] = timeframe_checks
+
     row["signal_timeframes"] = passed_timeframes
+
     row["signal_pass"] = bool(passed_timeframes)
 
     return row
@@ -4195,6 +4393,7 @@ def evaluate_row_signal(row):
 # =========================================================
 
 def update_upbit():
+
     global latest_upbit_data
     global latest_upbit_daily_data
     global latest_upbit_update_time
@@ -4209,7 +4408,7 @@ def update_upbit():
     if not markets:
 
         with auto_buy_state_lock:
-            auto_buy_ema_states.clear()
+            auto_buy_divergence_states.clear()
 
         return
 
@@ -4228,6 +4427,7 @@ def update_upbit():
     )
 
     active_timeframes = get_active_timeframes()
+
     rows = []
 
     for rank, item in enumerate(
@@ -4236,9 +4436,11 @@ def update_upbit():
     ):
 
         market = item["market"]
+
         price = item["current_price"]
 
         try:
+
             daily = analyze_daily_change(
                 market,
                 price
@@ -4263,6 +4465,7 @@ def update_upbit():
         for timeframe in active_timeframes:
 
             try:
+
                 analyses[timeframe] = analyze_signal_candles(
                     market,
                     price,
@@ -4271,7 +4474,7 @@ def update_upbit():
 
             except Exception as e:
 
-                log.warning(
+                log.exception(
                     "%s %s 분석 오류: %s",
                     market,
                     timeframe,
@@ -4283,27 +4486,27 @@ def update_upbit():
                 )
 
         row = {
+
             **item,
 
             "rank": rank,
+
             "volume_rank": rank,
 
             "name": market.replace("KRW-", ""),
 
             "daily_change": daily["change"],
+
             "periods_daily": daily["periods"],
 
-            "volume_today": daily.get(
-                "volume_today"
-            ),
+            "volume_today": daily.get("volume_today"),
 
-            "volume_prev_day": daily.get(
-                "volume_prev_day"
-            ),
+            "volume_prev_day": daily.get("volume_prev_day"),
 
             "timeframe_analyses": analyses,
 
             "signal_timeframes": [],
+
             "signal_pass": False
         }
 
@@ -4312,6 +4515,7 @@ def update_upbit():
         )
 
     latest_upbit_data = rows
+
     latest_upbit_daily_data = rows
 
     latest_upbit_update_time = kst()
@@ -4337,16 +4541,18 @@ def update_upbit():
         row["signal_rank"] = rank
 
     log.info(
-        "UPBIT | TOP%s | 시간봉=%s | SIGNAL=%s",
+        "UPBIT | TOP%s | 시간봉=%s | RSI DIV SIGNAL=%s",
         TOP_N,
         ",".join(active_timeframes),
         len(latest_signal_data)
     )
 
     try:
+
         auto_reserve_signals(rows)
 
     except Exception as e:
+
         log.exception(
             "자동 시장가 매수 오류: %s",
             e
@@ -4354,7 +4560,7 @@ def update_upbit():
 
 
 # =========================================================
-# OKX 캔들 조회
+# OKX BTC 캔들 조회
 # =========================================================
 
 def okx_candles(
@@ -4363,6 +4569,7 @@ def okx_candles(
     history=False,
     after=None
 ):
+
     endpoint = (
         "history-candles"
         if history
@@ -4396,6 +4603,7 @@ def okx_candles(
         try:
 
             rows.append({
+
                 "datetime": pd.to_datetime(
                     int(x[0]),
                     unit="ms",
@@ -4415,7 +4623,7 @@ def okx_candles(
             })
 
         except Exception:
-            pass
+            continue
 
     return sort_dataframe(
         pd.DataFrame(rows)
@@ -4423,10 +4631,11 @@ def okx_candles(
 
 
 # =========================================================
-# OKX BTC 거래대금 및 현재가
+# OKX BTC 현재가 및 거래대금
 # =========================================================
 
 def calculate_okx_btc_volume():
+
     return calculate_volume_periods(
         okx_candles("1H", 100),
         strict=True
@@ -4434,6 +4643,7 @@ def calculate_okx_btc_volume():
 
 
 def okx_price():
+
     data = api_json(
         "https://www.okx.com/api/v5/market/ticker",
         {"instId": "BTC-USDT-SWAP"}
@@ -4454,13 +4664,14 @@ def okx_price():
 
 
 # =========================================================
-# OKX 캔들 KST 시간봉 변환
+# OKX 캔들 KST 변환
 # =========================================================
 
 def resample_okx_to_kst_timeframe(
     df,
     timeframe
 ):
+
     if df is None or df.empty:
         return pd.DataFrame()
 
@@ -4485,6 +4696,7 @@ def resample_okx_to_kst_timeframe(
             tz=KST
         )
     ).agg({
+
         "open": "first",
         "high": "max",
         "low": "min",
@@ -4502,11 +4714,8 @@ def resample_okx_to_kst_timeframe(
     ).reset_index()
 
 
-# =========================================================
-# BTC 시간봉 데이터
-# =========================================================
-
 def get_okx_btc_timeframe(timeframe):
+
     if timeframe == "15m":
         return okx_candles("15m", 300)
 
@@ -4549,6 +4758,7 @@ def get_okx_btc_timeframe(timeframe):
             break
 
         chunks.append(older)
+
         oldest = new_oldest
 
         if len(older) < 300:
@@ -4567,14 +4777,11 @@ def get_okx_btc_timeframe(timeframe):
     )
 
 
-# =========================================================
-# BTC 당일 변동률
-# =========================================================
-
 def calculate_btc_daily_change(
     price,
     daily_df=None
 ):
+
     if price is None:
         return None
 
@@ -4614,6 +4821,7 @@ def calculate_btc_daily_change(
 # =========================================================
 
 def update_okx_btc():
+
     global latest_btc_okx_price
     global latest_btc_daily_change
     global latest_btc_timeframe_data
@@ -4628,7 +4836,7 @@ def update_okx_btc():
 
     latest_btc_volume_data = calculate_okx_btc_volume()
 
-    latest_btc_timeframe_data = {}
+    analyses = {}
 
     daily_df = None
 
@@ -4636,17 +4844,17 @@ def update_okx_btc():
 
         try:
 
-            df = get_okx_btc_timeframe(timeframe)
+            df = get_okx_btc_timeframe(
+                timeframe
+            )
 
             if timeframe == "1d":
                 daily_df = df.copy(deep=True)
 
-            latest_btc_timeframe_data[timeframe] = (
-                analyze_candles(
-                    df,
-                    timeframe,
-                    price
-                )
+            analyses[timeframe] = analyze_candles(
+                df,
+                timeframe,
+                price
             )
 
         except Exception as e:
@@ -4657,15 +4865,15 @@ def update_okx_btc():
                 e
             )
 
-            latest_btc_timeframe_data[timeframe] = (
-                empty_analysis(timeframe)
+            analyses[timeframe] = empty_analysis(
+                timeframe
             )
 
-    latest_btc_daily_change = (
-        calculate_btc_daily_change(
-            price,
-            daily_df
-        )
+    latest_btc_timeframe_data = analyses
+
+    latest_btc_daily_change = calculate_btc_daily_change(
+        price,
+        daily_df
     )
 
     log.info(
@@ -4680,18 +4888,25 @@ def update_okx_btc():
 # =========================================================
 
 def update_dashboard():
+
     if not update_lock.acquire(False):
         return
 
     try:
 
         if USE_OKX == "Y":
-            update_okx_btc()
+
+            try:
+                update_okx_btc()
+
+            except Exception as e:
+                log.exception("OKX 업데이트 오류: %s", e)
 
         if USE_UPBIT == "Y":
             update_upbit()
 
     except Exception as e:
+
         log.exception(
             "업데이트 오류: %s",
             e
@@ -4706,6 +4921,7 @@ def update_dashboard():
 # =========================================================
 
 def fmt_price(v):
+
     v = number(v)
 
     if v is None:
@@ -4724,6 +4940,7 @@ def fmt_price(v):
 
 
 def fmt_vol(v):
+
     v = number(v)
 
     if v is None:
@@ -4742,6 +4959,7 @@ def fmt_vol(v):
 
 
 def fmt_change(v):
+
     v = number(v)
 
     if v is None:
@@ -4757,7 +4975,9 @@ def fmt_change(v):
 
 
 def fmt_stop_loss(v):
+
     v = number(v)
+
     return "-" if v is None else f"{v:g}%"
 
 
@@ -4766,18 +4986,15 @@ def fmt_stop_loss(v):
 # =========================================================
 
 def alignment_badge(row, candle=False):
+
     if not candle and USE_SIGNAL_EMA_ALIGNMENT != "Y":
         return ""
 
     direction = row.get("ema_alignment_direction")
 
-    try:
-        count = int(
-            row.get("ema_alignment_count", 0)
-        )
-
-    except (TypeError, ValueError):
-        return ""
+    count = int(
+        row.get("ema_alignment_count", 0) or 0
+    )
 
     if direction not in ("bullish", "bearish"):
         return ""
@@ -4792,19 +5009,109 @@ def alignment_badge(row, candle=False):
     )
 
     css = (
-        f"candle-alignment-count "
-        f"candle-alignment-{direction}"
-
-        if candle else
-
-        f"ema-alignment-badge "
-        f"ema-{direction}-badge"
+        "alignment-small"
+        if candle
+        else "alignment-badge"
     )
 
     return (
-        f'<span class="{css}">'
+        f'<span class="{css} alignment-{direction}">'
         f'{label} {count}/{ALIGNMENT_SIGNAL_MAX_CANDLES}'
         f'</span>'
+    )
+
+
+# =========================================================
+# 다이버전스 배지
+# =========================================================
+
+def divergence_badge(signal_type, short=False):
+
+    labels = (
+        DIVERGENCE_SHORT_LABELS
+        if short else DIVERGENCE_LABELS
+    )
+
+    label = labels.get(signal_type)
+
+    if not label:
+        return ""
+
+    css = signal_type.replace("_", "-")
+
+    size = "div-small" if short else ""
+
+    return (
+        f'<span class="div-badge div-{css} {size}">'
+        f'{label}</span>'
+    )
+
+
+def divergence_summary_html(analysis):
+
+    signals = analysis.get(
+        "recent_divergences", []
+    )
+
+    if not signals:
+        return ""
+
+    boxes = []
+
+    for signal in reversed(signals):
+
+        confirmed = signal["confirmed_at"].strftime(
+            "%m/%d %H:%M"
+        )
+
+        pivot = signal["pivot_start"].strftime(
+            "%m/%d %H:%M"
+        )
+
+        previous_price = fmt_price(
+            signal["previous_price"]
+        )
+
+        current_price = fmt_price(
+            signal["pivot_price"]
+        )
+
+        previous_rsi = signal["previous_rsi"]
+
+        current_rsi = signal["pivot_rsi"]
+
+        boxes.append(f"""
+        <div class="div-detail">
+
+            <div class="div-detail-head">
+
+                {divergence_badge(signal["type"])}
+
+                <span>확정 {confirmed}</span>
+
+                <span>피벗 {pivot}</span>
+
+            </div>
+
+            <div class="div-detail-values">
+
+                <span>
+                    가격 {previous_price} → {current_price}
+                </span>
+
+                <strong>
+                    RSI {previous_rsi:.1f} → {current_rsi:.1f}
+                </strong>
+
+            </div>
+
+        </div>
+        """)
+
+    return (
+        '<div class="div-summary">'
+        + "".join(boxes)
+        + "</div>"
     )
 
 
@@ -4813,58 +5120,51 @@ def alignment_badge(row, candle=False):
 # =========================================================
 
 def coin_subline_html(row):
+
     statuses = []
 
     for status in row.get("market_status", []):
 
         if status == "유의":
-
             statuses.append(
-                '<span class="market-status-badge market-status-warning">'
-                '유의 종목</span>'
+                '<span class="warning-badge">유의 종목</span>'
             )
 
         elif status == "시장경보":
-
             statuses.append(
-                '<span class="market-status-badge market-status-caution">'
-                '시장경보</span>'
+                '<span class="caution-badge">시장경보</span>'
             )
 
     if "4h" in row.get("signal_timeframes", []):
 
         statuses.append(
-            '<span class="four-hour-pass-badge">4시간 통과</span>'
-        )
-
-    status_html = ""
-
-    if statuses:
-        status_html = (
-            '<span class="coin-sub-status">'
-            + "".join(statuses)
-            + '</span>'
+            '<span class="pass">4시간 통과</span>'
         )
 
     return f"""
     <div class="coin-subline">
-        <span class="coin-sub-price">
+
+        <span>
             현재가
             <strong>{fmt_price(row.get("current_price"))}</strong>
         </span>
-        <span class="coin-sub-change">
-            <strong>{fmt_change(row.get("daily_change"))}</strong>
+
+        <span>
+            {fmt_change(row.get("daily_change"))}
         </span>
-        {status_html}
+
+        {''.join(statuses)}
+
     </div>
     """
 
 
 # =========================================================
-# 캔들 HTML
+# 캔들 모양 HTML
 # =========================================================
 
 def candle_icon_html(candle):
+
     try:
 
         o, h, l, c = [
@@ -4873,13 +5173,13 @@ def candle_icon_html(candle):
         ]
 
     except Exception:
-        return '<div class="candle-pattern-visual empty">—</div>'
+        return "—"
 
-    if any(pd.isna(v) for v in (o, h, l, c)):
-        return '<div class="candle-pattern-visual empty">—</div>'
+    if any(not math.isfinite(v) for v in (o, h, l, c)):
+        return "—"
 
     if h < l or h < max(o, c) or l > min(o, c):
-        return '<div class="candle-pattern-visual empty">—</div>'
+        return "—"
 
     direction = (
         "bullish"
@@ -4892,6 +5192,7 @@ def candle_icon_html(candle):
     candle_range = h - l
 
     if candle_range == 0:
+
         top = 12
         height = 3
 
@@ -4907,27 +5208,34 @@ def candle_icon_html(candle):
             / candle_range * 27
         )
 
-    top = max(0, min(27, top))
+    top = max(0, min(26, top))
+
     height = max(1, min(27 - top, height))
 
     return f"""
-    <div class="candle-pattern-visual actual-candle">
+    <div class="candle-visual">
+
         <div class="mini-candle {direction}">
+
             <span class="wick"></span>
+
             <span
                 class="body"
                 style="top:{top:.2f}px;height:{height:.2f}px;"
             ></span>
+
         </div>
+
     </div>
     """
 
 
 def candle_change_html(v):
+
     v = number(v)
 
     if v is None:
-        css, text = "none", "-"
+        css, text = "zero", "-"
 
     elif v > 0:
         css, text = "up", f"+{v:.2f}%"
@@ -4939,16 +5247,17 @@ def candle_change_html(v):
         css, text = "zero", "0.00%"
 
     return (
-        f'<div class="candle-change candle-change-{css}">'
+        f'<div class="candle-change {css}">'
         f'{text}</div>'
     )
 
 
 def rsi_html(v):
+
     v = number(v)
 
     if v is None:
-        return '<div class="rsi-value rsi-unavailable">RSI -</div>'
+        return '<div class="rsi-value">RSI -</div>'
 
     css = (
         "low"
@@ -4958,21 +5267,132 @@ def rsi_html(v):
         else "high"
     )
 
-    return f'<div class="rsi-value rsi-{css}">RSI {v:.1f}</div>'
+    return (
+        f'<div class="rsi-value rsi-{css}">'
+        f'RSI {v:.1f}</div>'
+    )
 
 
 def candle_trade_value_html(v, currency="원"):
+
     text = (
         "-"
         if number(v) is None
         else f"{fmt_vol(v)} {currency}"
     )
 
-    return f'<div class="candle-trade-value">{text}</div>'
+    return f'<div class="candle-volume">{text}</div>'
 
 
 # =========================================================
-# 매수 버튼 데이터 속성
+# 최근 6개 캔들 HTML
+# =========================================================
+
+def last_three_pattern_html(
+    row,
+    trade_currency="원"
+):
+
+    candles = (
+        row.get("last_three_patterns") or []
+    )[-DISPLAY_CANDLE_COUNT:]
+
+    boxes = []
+
+    for candle in candles:
+
+        parts = candle.get(
+            "label", "-"
+        ).split(" ", 1)
+
+        date = html.escape(parts[0])
+
+        clock = (
+            html.escape(parts[1])
+            if len(parts) > 1
+            else ""
+        )
+
+        live = (
+            '<span class="live">진행</span>'
+            if candle.get("active")
+            else ""
+        )
+
+        signals = candle.get("divergences", [])
+
+        classes = []
+
+        if signals:
+
+            signal_type = signals[0]["type"].replace(
+                "_", "-"
+            )
+
+            classes.append(
+                f"card-{signal_type}"
+            )
+
+        elif candle.get("rsi_bullish_breakout"):
+
+            classes.append("rsi-break-high")
+
+        elif candle.get("rsi_bearish_breakout"):
+
+            classes.append("rsi-break-low")
+
+        signal_badges = "".join(
+            divergence_badge(
+                signal["type"],
+                short=True
+            )
+            for signal in signals
+        )
+
+        boxes.append(f"""
+        <div class="candle-item {' '.join(classes)}">
+
+            <div class="candle-label">
+
+                <div>{date}</div>
+
+                <div>{clock} {live}</div>
+
+                {alignment_badge(candle, candle=True)}
+
+            </div>
+
+            <div class="candle-div">
+                {signal_badges}
+            </div>
+
+            {candle_icon_html(candle)}
+
+            {candle_change_html(candle.get("change"))}
+
+            {rsi_html(candle.get("rsi"))}
+
+            {candle_trade_value_html(
+                candle.get("trade_value"),
+                trade_currency
+            )}
+
+        </div>
+        """)
+
+    count = max(1, len(candles))
+
+    return (
+        '<div class="candle-list" '
+        f'style="grid-template-columns:'
+        f'repeat({count},minmax(0,1fr));">'
+        + "".join(boxes)
+        + "</div>"
+    )
+
+
+# =========================================================
+# 매수 버튼 데이터
 # =========================================================
 
 def buy_button_attributes(
@@ -4980,6 +5400,7 @@ def buy_button_attributes(
     timeframe,
     candle_start
 ):
+
     market = html.escape(
         str(market),
         quote=True
@@ -5003,10 +5424,11 @@ def buy_button_attributes(
 
 
 # =========================================================
-# 자동 시장가 매수 제어판
+# 자동매수 제어판
 # =========================================================
 
 def auto_buy_panel():
+
     info = get_auto_buy_info()
 
     enabled = info["enabled"]
@@ -5019,30 +5441,7 @@ def auto_buy_panel():
 
     status = "ON" if enabled else "OFF"
 
-    status_css = (
-        "auto-on"
-        if enabled
-        else "auto-off"
-    )
-
-    panel_css = (
-        "auto-panel-active"
-        if enabled
-        else "auto-panel-inactive"
-    )
-
-    if enabled and available:
-
-        description = (
-            f"{get_auto_buy_ema_text()} "
-            "신규 골든크로스 · 기존 매수 기록 중복 차단"
-        )
-
-    elif enabled:
-        description = "설정 ON · 매수 기능 비활성화"
-
-    else:
-        description = "자동 시장가 매수 중지"
+    css = "active" if enabled else "inactive"
 
     active = ", ".join(
         get_timeframe_label(tf)
@@ -5061,48 +5460,60 @@ def auto_buy_panel():
         else ""
     )
 
+    description = (
+        get_auto_buy_divergence_text()
+        if enabled and available
+        else "자동 시장가 매수 중지"
+        if not enabled
+        else "매수 기능 비활성화"
+    )
+
     return f"""
-    <section class="auto-buy-panel {panel_css}">
+    <section class="panel auto-panel {css}">
 
-        <div class="auto-buy-header">
-            <div class="auto-buy-title">
+        <div class="auto-header">
+
+            <strong>
                 자동 시장가 매수
-                <span class="auto-timeframe">{active}봉</span>
-            </div>
+                <small>{active}봉</small>
+            </strong>
 
-            <span class="auto-state {status_css}">
-                <span class="state-dot"></span>
-                {status}
+            <span class="auto-state {css}">
+                ● {status}
             </span>
+
         </div>
 
-        <div class="auto-buy-grid">
-            <div class="auto-stat">
+        <div class="auto-grid">
+
+            <div>
                 <span>손절률</span>
                 <strong class="down">
                     {AUTO_BUY_STOP_LOSS}%
                 </strong>
             </div>
 
-            <div class="auto-stat">
+            <div>
                 <span>전송중</span>
                 <strong class="yellow">
                     {info["sending"]}건
                 </strong>
             </div>
 
-            <div class="auto-stat">
+            <div>
                 <span>매수완료</span>
                 <strong class="up">
                     {info["completed"]}건
                 </strong>
             </div>
+
         </div>
 
-        <div class="auto-buy-buttons">
+        <div class="auto-buttons">
+
             <button
                 type="button"
-                class="auto-control auto-enable"
+                class="auto-control enable"
                 data-auto-buy-toggle="1"
                 {on_disabled}
             >
@@ -5111,19 +5522,34 @@ def auto_buy_panel():
 
             <button
                 type="button"
-                class="auto-control auto-disable"
+                class="auto-control disable"
                 data-auto-buy-toggle="0"
                 {off_disabled}
             >
                 자동매수 OFF
             </button>
+
         </div>
 
-        <div class="auto-buy-description">
+        <div class="auto-description">
+
             <span>{description}</span>
+
             <span>
                 {UPDATE_MINUTES}분 감시 · 미전송 {info["failed"]}건
             </span>
+
+        </div>
+
+        <div class="auto-description">
+
+            <span>
+                RSI {RSI_PERIOD} · 좌 {DIVERGENCE_LEFT}봉
+                · 우 {DIVERGENCE_RIGHT}봉 확정
+            </span>
+
+            <span>중복매수 차단</span>
+
         </div>
 
     </section>
@@ -5131,7 +5557,7 @@ def auto_buy_panel():
 
 
 # =========================================================
-# 시간봉별 공통 수동 매수 영역
+# 수동 시장가 및 예약매수 버튼
 # =========================================================
 
 def common_buy_buttons_html(
@@ -5140,6 +5566,7 @@ def common_buy_buttons_html(
     analysis,
     reservation_states=None
 ):
+
     candles = analysis.get(
         "last_three_patterns"
     ) or []
@@ -5147,16 +5574,10 @@ def common_buy_buttons_html(
     if not market or not candles:
         return ""
 
-    reservation_states = (
-        reservation_states
-        if reservation_states is not None
-        else {}
-    )
-
-    now = datetime.now(KST)
+    reservation_states = reservation_states or {}
 
     start = get_candle_start(
-        now,
+        datetime.now(KST),
         timeframe
     )
 
@@ -5167,21 +5588,17 @@ def common_buy_buttons_html(
     )
 
     reservation = reservation_states.get(
-        (
-            market,
-            timeframe,
-            start_key
-        ),
+        (market, timeframe, start_key),
         {}
     )
 
     status = reservation.get("status")
-    source = reservation.get("source", "manual")
 
     current_candle = next(
         (
-            c for c in reversed(candles)
-            if c["start"] == start
+            candle
+            for candle in reversed(candles)
+            if candle["start"] == start
         ),
         None
     )
@@ -5198,42 +5615,32 @@ def common_buy_buttons_html(
         and status in (None, "cancelled")
     )
 
-    market_allowed = enabled
-
     attributes = buy_button_attributes(
         market,
         timeframe,
         start
     )
 
-    reserve_css = "reserve-buy-button"
-    reserve_text = "예약매수"
+    reserve_text = {
 
-    if status == "pending":
+        "pending": "예약완료",
+        "sending": "전송중",
+        "sent": "매수완료",
+        "unknown": "처리중단",
+        "interrupted": "처리중단",
+        "failed": "매수미전송"
 
-        reserve_css = "reserve-complete-button"
+    }.get(status, "예약매수")
 
-        reserve_text = (
-            "자동예약 완료"
-            if source == "auto"
-            else "예약완료"
-        )
-
-    elif status == "sending":
-        reserve_css = "reserve-complete-button"
-        reserve_text = "전송중"
-
-    elif status == "sent":
-        reserve_css = "reserve-sent-button"
-        reserve_text = "매수완료"
-
-    elif status in ("unknown", "interrupted"):
-        reserve_css = "reserve-error-button"
-        reserve_text = "처리중단"
-
-    elif status == "failed":
-        reserve_css = "reserve-error-button"
-        reserve_text = "매수미전송"
+    reserve_css = (
+        "reserve-complete"
+        if status == "pending"
+        else "reserve-sent"
+        if status == "sent"
+        else "reserve-error"
+        if status in ("failed", "unknown", "interrupted")
+        else "reserve-buy"
+    )
 
     numbers = "".join(
         f"""
@@ -5250,15 +5657,13 @@ def common_buy_buttons_html(
         for n in STOP_LOSS_OPTIONS
     )
 
-    reservation_note = (
+    note = (
         f'예약마감 {end.strftime("%m/%d %H:%M")} · KST'
     )
 
     if current_candle is None:
 
-        reservation_note = (
-            "현재 진행 캔들 조회 대기 · 예약매수 불가"
-        )
+        note = "현재 진행 캔들 조회 대기 · 예약매수 불가"
 
     elif status == "pending":
 
@@ -5270,33 +5675,25 @@ def common_buy_buttons_html(
             else "기존 종가 변동률 방식"
         )
 
-        source_text = (
-            "자동예약"
-            if source == "auto"
-            else "수동예약"
-        )
-
-        reservation_note = (
-            f"{source_text} 대기 · "
-            f"손절 {saved_text} · "
+        note = (
+            f"수동예약 대기 · 손절 {saved_text} · "
             f'{end.strftime("%m/%d %H:%M")} 마감'
         )
 
     return f"""
     <div class="common-buy-panel" data-selected-stop="">
 
-        <div class="stop-loss-heading">
+        <div class="stop-heading">
+
             <strong>손절률 %</strong>
 
-            <span
-                class="stop-loss-selected"
-                aria-live="polite"
-            >
+            <span class="stop-loss-selected">
                 미선택
             </span>
+
         </div>
 
-        <div class="stop-loss-grid">
+        <div class="stop-grid">
             {numbers}
         </div>
 
@@ -5304,9 +5701,9 @@ def common_buy_buttons_html(
 
             <button
                 type="button"
-                class="candle-buy-button market-buy-button"
+                class="candle-buy-button market-buy"
                 data-action="market"
-                data-available="{int(market_allowed)}"
+                data-available="{int(enabled)}"
                 {attributes}
                 disabled
             >
@@ -5326,8 +5723,8 @@ def common_buy_buttons_html(
 
         </div>
 
-        <div class="common-buy-note">
-            {html.escape(reservation_note)}
+        <div class="buy-note">
+            {html.escape(note)}
         </div>
 
     </div>
@@ -5335,127 +5732,16 @@ def common_buy_buttons_html(
 
 
 # =========================================================
-# 최근 캔들 표시
-# =========================================================
-
-def last_three_pattern_html(
-    row,
-    trade_currency="원"
-):
-    candles = (
-        row.get("last_three_patterns")
-        or []
-    )[-DISPLAY_CANDLE_COUNT:]
-
-    boxes = []
-
-    for i, candle in enumerate(candles):
-
-        parts = (
-            candle.get("label")
-            or "-"
-        ).split(" ", 1)
-
-        date = html.escape(parts[0])
-
-        clock = (
-            html.escape(parts[1])
-            if len(parts) > 1
-            else ""
-        )
-
-        live = (
-            '<span class="candle-live">진행</span>'
-
-            if i == len(candles) - 1
-            and candle.get("active")
-
-            else ""
-        )
-
-        classes = []
-
-        for kind in ("golden", "death"):
-
-            if any(
-                candle.get(
-                    f"ema_{kind}_cross_{fast}_{slow}"
-                ) is True
-                for fast, slow in get_ema_pairs()
-            ):
-                classes.append(
-                    f"ema-{kind}-cross-card"
-                )
-
-        if candle.get("rsi_bullish_breakout") is True:
-
-            classes.append(
-                "rsi-bullish-breakout-card"
-            )
-
-        elif candle.get("rsi_bearish_breakout") is True:
-
-            classes.append(
-                "rsi-bearish-breakout-card"
-            )
-
-        card_class = " ".join(classes)
-
-        boxes.append(f"""
-        <div class="three-candle-item {card_class}">
-
-            <div class="three-candle-label">
-                <div class="candle-date">{date}</div>
-                <div class="candle-time">{clock} {live}</div>
-                {alignment_badge(candle, candle=True)}
-            </div>
-
-            <div class="three-candle-pattern">
-                <div class="candle-display-row">
-                    <div class="pattern-box actual-single-candle">
-                        {candle_icon_html(candle)}
-                    </div>
-                </div>
-            </div>
-
-            <div class="three-candle-change">
-                {candle_change_html(candle.get("change"))}
-            </div>
-
-            <div class="three-candle-rsi">
-                {rsi_html(candle.get("rsi"))}
-            </div>
-
-            <div class="three-candle-volume">
-                {candle_trade_value_html(
-                    candle.get("trade_value"),
-                    trade_currency
-                )}
-            </div>
-
-        </div>
-        """)
-
-    count = max(1, len(candles))
-
-    return (
-        '<div class="three-candle-list" '
-        f'style="grid-template-columns:'
-        f'repeat({count},minmax(0,1fr));">'
-        + "".join(boxes)
-        + "</div>"
-    )
-
-
-# =========================================================
-# 시장가 매수 전체 기록
+# 시장가 매수 기록
 # =========================================================
 
 def market_buy_section(market_buy_records):
+
     if not market_buy_records:
         return ""
 
     status_labels = {
+
         "preparing": "매수준비중",
         "sending": "매수전송중",
         "sent": "매수완료",
@@ -5463,8 +5749,6 @@ def market_buy_section(market_buy_records):
         "interrupted": "처리중단",
         "failed": "매수미전송"
     }
-
-    boxes = []
 
     completed_count = sum(
         row["status"] == "sent"
@@ -5476,62 +5760,25 @@ def market_buy_section(market_buy_records):
         for row in market_buy_records
     )
 
+    boxes = []
+
     for row in market_buy_records:
 
         market = row["market"]
+
         timeframe = row["timeframe"]
+
         status = row["status"]
 
         start = datetime.fromisoformat(
             row["candle_start"]
         )
 
-        requested_at = html.escape(
-            str(row.get("created_at") or "-")
-        )
+        automatic = row.get("stop_loss_mode") == "auto"
 
-        updated_at = html.escape(
-            str(row.get("updated_at") or "-")
-        )
+        source = "자동" if automatic else "수동"
 
-        stop_loss = (
-            row.get("stop_loss")
-            if row.get("stop_loss_ready", 1) == 1
-            else None
-        )
-
-        automatic = (
-            row.get("stop_loss_mode") == "auto"
-        )
-
-        manual = (
-            row.get("stop_loss_mode")
-            in ("manual", "auto")
-        )
-
-        source_badge = (
-            '<span class="auto-source-badge">자동</span>'
-
-            if automatic else
-
-            '<span class="manual-source-badge">수동</span>'
-        )
-
-        stop_label = (
-            "손절" if manual else "변동률"
-        )
-
-        stop_text = (
-            fmt_stop_loss(stop_loss)
-            if manual
-            else fmt_change(stop_loss)
-        )
-
-        candle_label = (
-            "요청 캔들"
-            if manual
-            else "선택 캔들"
-        )
+        source_css = "auto" if automatic else "manual"
 
         request_id = html.escape(
             str(row["request_id"]),
@@ -5544,79 +5791,21 @@ def market_buy_section(market_buy_records):
             start
         )
 
-        delete_disabled = (
-            ""
-            if ORDER_DASHBOARD_PASSWORD
-            else "disabled"
+        signal_badge = divergence_badge(
+            row.get("signal_type")
         )
 
         status_text = html.escape(
             status_labels.get(status, status)
         )
 
-        error_html = ""
-
-        if status == "failed" and row.get("error_message"):
-
-            error_message = str(
-                row["error_message"]
-            )
-
-            if not error_message.startswith("웹훅"):
-
-                error_html = (
-                    '<div class="reservation-error">'
-                    + html.escape(error_message)
-                    + '</div>'
-                )
-
-        if status == "sent":
-
-            item_css = (
-                "reservation-item "
-                "market-buy-history-item"
-            )
-
-            status_css = "buy-completed-badge"
-
-        elif status in ("preparing", "sending"):
-
-            item_css = (
-                "reservation-item "
-                "market-buy-pending-item"
-            )
-
-            status_css = (
-                "buy-completed-badge "
-                "buy-pending-badge"
-            )
-
-        elif status in ("unknown", "interrupted"):
-
-            item_css = (
-                "reservation-item "
-                "market-buy-pending-item"
-            )
-
-            status_css = (
-                "buy-completed-badge "
-                "buy-unknown-badge"
-            )
-
-        else:
-
-            item_css = (
-                "reservation-item "
-                "market-buy-failed-item"
-            )
-
-            status_css = (
-                "buy-completed-badge "
-                "buy-failed-badge"
-            )
-
-        if automatic:
-            item_css += " auto-reservation-item"
+        status_css = (
+            "up"
+            if status == "sent"
+            else "down"
+            if status == "failed"
+            else "yellow"
+        )
 
         delete_html = ""
 
@@ -5625,99 +5814,113 @@ def market_buy_section(market_buy_records):
             delete_html = f"""
             <button
                 type="button"
-                class="candle-buy-button history-delete-button"
+                class="candle-buy-button delete-button"
                 data-action="delete_market"
                 data-request-id="{request_id}"
                 {attributes}
-                {delete_disabled}
+                {"" if ORDER_DASHBOARD_PASSWORD else "disabled"}
             >
                 삭제
             </button>
             """
 
-        completed_html = ""
+        error_html = ""
 
-        if status == "sent":
+        if status == "failed" and row.get("error_message"):
 
-            completed_html = (
-                f'<span>완료 {updated_at}</span>'
+            error_html = (
+                '<div class="down">'
+                + html.escape(str(row["error_message"]))
+                + "</div>"
             )
 
-        elif status in ("unknown", "interrupted", "failed"):
+        stop_loss = (
+            row.get("stop_loss")
+            if row.get("stop_loss_ready", 1)
+            else None
+        )
 
-            completed_html = (
-                f'<span>처리 {updated_at}</span>'
-            )
+        stop_label = (
+            "손절"
+            if row.get("stop_loss_mode") in ("auto", "manual")
+            else "변동률"
+        )
 
         boxes.append(f"""
-        <div class="{item_css}">
+        <div class="history-item">
 
-            <div class="reservation-info">
+            <div class="history-info">
 
-                <div class="reservation-title">
+                <div class="history-title">
+
                     <strong>
                         {html.escape(market.replace("KRW-", ""))}
                     </strong>
 
-                    {source_badge}
+                    <span class="source {source_css}">
+                        {source}
+                    </span>
 
                     <span>
                         {get_timeframe_label(timeframe)}
                     </span>
 
                     <span class="yellow">
-                        {stop_label} {stop_text}
+                        {stop_label} {fmt_stop_loss(stop_loss)}
                     </span>
+
+                    {signal_badge}
+
                 </div>
 
-                <div class="reservation-time">
-                    {candle_label} {start.strftime("%m/%d %H:%M")}
+                <div class="history-time">
+                    요청 캔들 {start.strftime("%m/%d %H:%M")}
                 </div>
 
-                <div class="buy-history-detail">
-                    <span>요청 {requested_at}</span>
-                    {completed_html}
+                <div class="history-time">
+                    요청 {html.escape(str(row["created_at"]))}
+                </div>
+
+                <div class="history-time">
+                    처리 {html.escape(str(row["updated_at"]))}
                 </div>
 
                 {error_html}
 
             </div>
 
-            <div class="buy-history-actions">
-                <span class="{status_css}">
+            <div class="history-actions">
+
+                <span class="history-status {status_css}">
                     {status_text}
                 </span>
+
                 {delete_html}
+
             </div>
 
         </div>
         """)
 
     return f"""
-    <section class="reservation-panel market-buy-history-panel">
+    <section class="panel">
 
         <div class="panel-heading">
 
-            <div class="heading-title">
-                <span class="heading-mark market-buy-history-mark"></span>
+            <strong>
                 시장가 매수
-
-                <span class="heading-count">
+                <span class="count">
                     전체 {len(market_buy_records)}
                 </span>
-
-                <span class="heading-count auto-count">
+                <span class="count">
                     자동 {auto_count}
                 </span>
-
-                <span class="heading-count">
+                <span class="count">
                     완료 {completed_count}
                 </span>
-            </div>
+            </strong>
 
-            <span class="update-time">
-                전송 시도 기준
-            </span>
+            <small>전송 시도 기준</small>
 
         </div>
 
@@ -5728,13 +5931,14 @@ def market_buy_section(market_buy_records):
 
 
 # =========================================================
-# 예약매수 관리 영역
+# 예약매수 관리
 # =========================================================
 
 def reservation_section(reservation_states):
+
     reservations = [
-        row
-        for row in reservation_states.values()
+
+        row for row in reservation_states.values()
 
         if row["status"] in (
             "pending",
@@ -5754,29 +5958,24 @@ def reservation_section(reservation_states):
     if not reservations:
         return ""
 
-    active_reservations = [
-        row for row in reservations
-        if row["status"] != "sent"
-    ]
-
-    completed_reservations = [
-        row for row in reservations
-        if row["status"] == "sent"
-    ]
-
-    active_reservations.sort(
+    active = sorted(
+        [
+            row for row in reservations
+            if row["status"] != "sent"
+        ],
         key=lambda x: x["candle_end"]
     )
 
-    completed_reservations.sort(
+    completed = sorted(
+        [
+            row for row in reservations
+            if row["status"] == "sent"
+        ],
         key=lambda x: x["updated_at"],
         reverse=True
     )
 
-    reservations = (
-        active_reservations
-        + completed_reservations
-    )
+    reservations = active + completed
 
     pending_count = sum(
         row["status"] == "pending"
@@ -5789,9 +5988,8 @@ def reservation_section(reservation_states):
         for row in reservations
     )
 
-    completed_count = len(completed_reservations)
+    labels = {
 
-    status_labels = {
         "pending": "예약대기",
         "sending": "전송중",
         "sent": "예약매수완료",
@@ -5805,6 +6003,7 @@ def reservation_section(reservation_states):
     for row in reservations:
 
         market = row["market"]
+
         timeframe = row["timeframe"]
 
         start = datetime.fromisoformat(
@@ -5816,12 +6015,6 @@ def reservation_section(reservation_states):
         )
 
         status = row["status"]
-        source = row.get("source", "manual")
-
-        label = status_labels.get(
-            status,
-            status
-        )
 
         attributes = buy_button_attributes(
             market,
@@ -5829,227 +6022,137 @@ def reservation_section(reservation_states):
             start
         )
 
-        source_badge = (
-            '<span class="auto-source-badge">자동</span>'
-
-            if source == "auto" else
-
-            '<span class="manual-source-badge">수동</span>'
+        source = (
+            "자동"
+            if row.get("source") == "auto"
+            else "수동"
         )
-
-        cancel_disabled = (
-            ""
-            if status == "pending"
-            and ORDER_DASHBOARD_PASSWORD
-            else "disabled"
-        )
-
-        delete_disabled = (
-            ""
-            if ORDER_DASHBOARD_PASSWORD
-            else "disabled"
-        )
-
-        error_html = ""
-
-        if status in ("pending", "failed") and row.get(
-            "error_message"
-        ):
-
-            error_message = str(
-                row["error_message"]
-            )
-
-            if not error_message.startswith("웹훅"):
-
-                error_html = (
-                    '<div class="reservation-error">'
-                    + html.escape(error_message)
-                    + '</div>'
-                )
 
         stop = row.get("stop_loss")
-        stop_html = ""
 
-        if stop is not None:
-
-            stop_html = (
-                f'<span class="yellow">'
-                f'손절 {fmt_stop_loss(stop)}</span>'
-            )
-
-        elif status in ("pending", "sending"):
-
-            stop_html = (
-                '<span class="legacy-stop">'
-                '기존 종가 변동률 방식</span>'
-            )
-
-        completed_html = ""
-
-        status_html = (
-            f'<span class="reservation-status">'
-            f'{html.escape(label)}</span>'
+        stop_text = (
+            f"손절 {fmt_stop_loss(stop)}"
+            if stop is not None
+            else "기존 종가 변동률 방식"
         )
 
+        action_html = ""
+
         if status in ("sent", "failed"):
-
-            processed_at = html.escape(
-                str(row.get("updated_at") or "-")
-            )
-
-            time_label = (
-                "완료" if status == "sent" else "처리"
-            )
-
-            change_html = ""
-
-            if stop is None:
-
-                change_html = f"""
-                <span>
-                    종가 변동률:
-                    {fmt_change(row.get("final_change"))}
-                </span>
-                """
-
-            completed_html = f"""
-            <div class="buy-history-detail">
-                <span>
-                    {time_label} {processed_at}
-                </span>
-                {change_html}
-            </div>
-            """
-
-            status_html = ""
-
-            badge_css = (
-                "buy-completed-badge"
-
-                if status == "sent" else
-
-                "buy-completed-badge buy-failed-badge"
-            )
-
-            action_html = f"""
-            <div class="buy-history-actions">
-
-                <span class="{badge_css}">
-                    {html.escape(label)}
-                </span>
-
-                <button
-                    type="button"
-                    class="candle-buy-button history-delete-button"
-                    data-action="delete_reservation"
-                    {attributes}
-                    {delete_disabled}
-                >
-                    삭제
-                </button>
-
-            </div>
-            """
-
-        else:
 
             action_html = f"""
             <button
                 type="button"
-                class="candle-buy-button reserve-cancel-button reservation-list-cancel"
+                class="candle-buy-button delete-button"
+                data-action="delete_reservation"
+                {attributes}
+                {"" if ORDER_DASHBOARD_PASSWORD else "disabled"}
+            >
+                삭제
+            </button>
+            """
+
+        elif status == "pending":
+
+            action_html = f"""
+            <button
+                type="button"
+                class="candle-buy-button cancel-button"
                 data-action="cancel"
                 {attributes}
-                {cancel_disabled}
+                {"" if ORDER_DASHBOARD_PASSWORD else "disabled"}
             >
                 예약취소
             </button>
             """
 
-        if status == "sent":
+        status_css = (
+            "up" if status == "sent"
+            else "down" if status == "failed"
+            else "yellow"
+        )
 
-            item_css = (
-                "reservation-item "
-                "reservation-completed-item"
+        error_html = ""
+
+        if row.get("error_message"):
+
+            error_html = (
+                '<div class="down">'
+                + html.escape(str(row["error_message"]))
+                + "</div>"
             )
 
-        elif status == "failed":
+        legacy_html = ""
 
-            item_css = (
-                "reservation-item "
-                "market-buy-failed-item"
+        if stop is None and row.get("final_change") is not None:
+
+            legacy_html = (
+                "<div>종가 변동률 "
+                + fmt_change(row.get("final_change"))
+                + "</div>"
             )
-
-        else:
-            item_css = "reservation-item"
-
-        if source == "auto":
-            item_css += " auto-reservation-item"
 
         boxes.append(f"""
-        <div class="{item_css}">
+        <div class="history-item">
 
-            <div class="reservation-info">
+            <div class="history-info">
 
-                <div class="reservation-title">
+                <div class="history-title">
 
                     <strong>
                         {html.escape(market.replace("KRW-", ""))}
                     </strong>
 
-                    {source_badge}
+                    <span>{source}</span>
 
-                    <span>
-                        {get_timeframe_label(timeframe)}
-                    </span>
+                    <span>{get_timeframe_label(timeframe)}</span>
 
-                    {stop_html}
-                    {status_html}
+                    <span class="yellow">{stop_text}</span>
 
                 </div>
 
-                <div class="reservation-time">
+                <div class="history-time">
                     {start.strftime("%m/%d %H:%M")}
                     ~
                     {end.strftime("%m/%d %H:%M")}
                 </div>
 
-                {completed_html}
+                <div class="history-time">
+                    처리 {html.escape(str(row["updated_at"]))}
+                </div>
+
+                {legacy_html}
+
                 {error_html}
 
             </div>
 
-            {action_html}
+            <div class="history-actions">
+
+                <span class="history-status {status_css}">
+                    {html.escape(labels.get(status, status))}
+                </span>
+
+                {action_html}
+
+            </div>
 
         </div>
         """)
 
     return f"""
-    <section class="reservation-panel">
+    <section class="panel">
 
         <div class="panel-heading">
 
-            <div class="heading-title">
-
-                <span class="heading-mark reservation-mark"></span>
-
+            <strong>
                 예약매수
+                <span class="count">대기 {pending_count}</span>
+                <span class="count">자동 {auto_pending_count}</span>
+                <span class="count">완료 {len(completed)}</span>
+            </strong>
 
-                <span class="heading-count reservation-count">
-                    대기 {pending_count}
-                </span>
-
-                <span class="heading-count auto-count">
-                    자동 {auto_pending_count}
-                </span>
-
-                <span class="heading-count">
-                    완료 {completed_count}
-                </span>
-
-            </div>
-
-            <span class="update-time">종가 실행</span>
+            <small>종가 실행</small>
 
         </div>
 
@@ -6064,12 +6167,13 @@ def reservation_section(reservation_states):
 # =========================================================
 
 def pass_badge(passed, prefix=""):
+
     css = "pass" if passed else "fail"
 
     text = "통과" if passed else "미통과"
 
     return (
-        f'<span class="timeframe-{css}">'
+        f'<span class="{css}">'
         f'{prefix}SIGNAL {text}</span>'
     )
 
@@ -6079,6 +6183,7 @@ def signal_checklist_html(
     timeframe,
     analysis
 ):
+
     if SHOW_SIGNAL_CHECKLIST != "Y":
         return ""
 
@@ -6087,121 +6192,88 @@ def signal_checklist_html(
         analysis
     )
 
-    condition_map = {
-        key: (label, use)
-        for key, label, use in get_signal_conditions()
-    }
-
-    items = []
-
-    for key in (
-        "daily_change",
-        "rsi_range",
-        "volume_compare"
-    ):
-
-        label, use = condition_map[key]
-
-        if use == "Y":
-            items.append((key, label))
-
-    if any(
-        use == "Y"
-        for _, _, use in get_ema_settings()
-    ):
-
-        if USE_SIGNAL_EMA_ALIGNMENT == "Y":
-
-            items.append((
-                "ema_alignment",
-                get_ema_condition_text()
-            ))
-
-            if USE_SIGNAL_EMA_ALIGNMENT_COUNT_CHECKLIST == "Y":
-
-                items.append((
-                    "ema_alignment_count",
-                    f"EMA 배열 카운팅 "
-                    f"{ALIGNMENT_SIGNAL_MIN_CANDLES}~"
-                    f"{ALIGNMENT_SIGNAL_MAX_CANDLES}"
-                ))
-
-    if USE_SIGNAL_EMA_BEARISH_BULLISH == "Y":
-
-        for fast, slow in get_ema_pairs():
-
-            items.append((
-                f"ema_cross_{fast}_{slow}",
-                f"최근 {DISPLAY_CANDLE_COUNT}개 봉 "
-                f"EMA{fast} ↔ EMA{slow} 골든크로스 발생"
-            ))
-
-    if not items:
-        return ""
-
     boxes = []
 
-    for key, label in items:
+    for key, label, use in get_signal_conditions():
+
+        if use != "Y":
+            continue
+
+        if (
+            key == "ema_alignment_count"
+            and USE_SIGNAL_EMA_ALIGNMENT_COUNT_CHECKLIST != "Y"
+        ):
+            continue
 
         value = checks.get(key)
 
         if value is True:
+
             symbol = "✓"
-            css = "check-pass"
+            css = "up"
             text = "통과"
 
         elif value is False:
+
             symbol = "✕"
-            css = "check-fail"
+            css = "down"
             text = "미통과"
 
         else:
+
             symbol = "-"
-            css = "check-unknown"
+            css = "zero"
             text = "확인불가"
 
         boxes.append(f"""
-        <div class="checklist-item">
-            <span class="checklist-symbol {css}">
-                {symbol}
-            </span>
+        <div class="check-item">
 
-            <span class="checklist-label">
-                {html.escape(label)}
-            </span>
+            <span class="{css}">{symbol}</span>
 
-            <span class="checklist-status {css}">
-                {text}
-            </span>
+            <span>{html.escape(label)}</span>
+
+            <strong class="{css}">{text}</strong>
+
         </div>
         """)
 
-    passed = timeframe in row.get(
-        "signal_timeframes",
-        []
-    )
+    if USE_SIGNAL_DIVERGENCE == "Y":
+
+        for signal_type in get_enabled_divergences():
+
+            detected = checks.get(signal_type)
+
+            text = "발생" if detected else "없음"
+
+            boxes.append(f"""
+            <div class="check-item">
+
+                {divergence_badge(signal_type)}
+
+                <span>{text}</span>
+
+            </div>
+            """)
 
     return f"""
-    <div class="signal-checklist">
+    <div class="checklist">
 
-        <div class="checklist-heading">
+        <strong>
             {get_timeframe_label(timeframe)} 체크리스트
-            {pass_badge(passed, "이 시간봉 ")}
-        </div>
+        </strong>
 
-        <div class="checklist-grid">
-            {''.join(boxes)}
-        </div>
+        {''.join(boxes)}
 
     </div>
     """
 
 
 # =========================================================
-# 공통 거래대금 HTML
+# 거래대금 HTML
 # =========================================================
 
-def volume_grid_html(row, css, btc=False):
+def volume_grid_html(row, css="", btc=False):
+
     items = [
         ("-2일", "volume_today"),
         ("-1일", "volume_prev_day"),
@@ -6227,14 +6299,14 @@ def volume_grid_html(row, css, btc=False):
         """)
 
     return f"""
-    <div class="{css}">
+    <div class="volume-grid {css}">
         {''.join(boxes)}
     </div>
     """
 
 
 # =========================================================
-# 시간봉별 캔들 섹션
+# 시간봉별 캔들 영역
 # =========================================================
 
 def timeframe_candle_section(
@@ -6243,33 +6315,41 @@ def timeframe_candle_section(
     analysis,
     reservation_states=None
 ):
+
     label = get_timeframe_label(timeframe)
 
     passed = timeframe in row.get(
-        "signal_timeframes",
-        []
+        "signal_timeframes", []
+    )
+
+    heading = (
+        label
+        if timeframe == "1d"
+        else label + "봉"
     )
 
     return f"""
     <div class="timeframe-analysis">
 
-        <div class="timeframe-analysis-heading">
+        <div class="timeframe-heading">
 
-            <strong>{label}봉</strong>
+            <strong>{heading}</strong>
 
             {pass_badge(passed)}
 
             {alignment_badge(analysis)}
 
-            <span class="candle-heading-meta">
+            <small>
                 최근 {DISPLAY_CANDLE_COUNT}봉 · RSI({RSI_PERIOD})
-            </span>
+            </small>
 
         </div>
 
         {signal_checklist_html(row, timeframe, analysis)}
 
-        <div class="three-candle-section">
+        {divergence_summary_html(analysis)}
+
+        <div class="candle-section">
 
             {last_three_pattern_html(analysis)}
 
@@ -6291,6 +6371,7 @@ def timeframe_candle_section(
 # =========================================================
 
 def btc_html():
+
     sections = []
 
     active = get_active_timeframes()
@@ -6304,22 +6385,30 @@ def btc_html():
         if not analysis:
             continue
 
+        label = get_timeframe_label(timeframe)
+
+        heading = (
+            label
+            if timeframe == "1d"
+            else label + "봉"
+        )
+
         sections.append(f"""
         <div class="btc-candle-section">
 
-            <div class="btc-candle-heading">
+            <div class="timeframe-heading">
 
-                <strong>
-                    {get_timeframe_label(timeframe)}봉
-                </strong>
+                <strong>{heading}</strong>
 
                 {alignment_badge(analysis)}
 
-                <span class="candle-heading-meta">
+                <small>
                     최근 {DISPLAY_CANDLE_COUNT}봉 · RSI({RSI_PERIOD})
-                </span>
+                </small>
 
             </div>
+
+            {divergence_summary_html(analysis)}
 
             {last_three_pattern_html(analysis, "💲")}
 
@@ -6329,37 +6418,41 @@ def btc_html():
     if not active:
 
         sections.append("""
-        <div class="signal-empty">
+        <div class="empty">
             BTC 표시 시간봉이 설정되지 않았습니다.
         </div>
         """)
 
     return f"""
-    <section class="btc-panel">
+    <section class="panel btc-panel">
 
-        <div class="btc-top">
-            <div class="btc-label">
+        <div class="btc-header">
+
+            <strong>
                 <span class="btc-logo">₿</span>
-                <strong>BTC / USDT</strong>
-                <span class="market-tag">OKX</span>
-            </div>
+                BTC / USDT
+                <small>OKX</small>
+            </strong>
 
-            <span class="update-time">KST</span>
+            <small>KST</small>
+
         </div>
 
         <div class="btc-main">
-            <div class="btc-price">
-                {fmt_price(latest_btc_okx_price)}
-            </div>
 
-            <div class="btc-change">
+            <strong class="btc-price">
+                {fmt_price(latest_btc_okx_price)}
+            </strong>
+
+            <strong class="btc-change">
                 {fmt_change(latest_btc_daily_change)}
-            </div>
+            </strong>
+
         </div>
 
         {volume_grid_html(
             latest_btc_volume_data,
-            "btc-volume-grid",
+            "btc-volume",
             btc=True
         )}
 
@@ -6378,6 +6471,7 @@ def coin_card(
     signal=False,
     reservation_states=None
 ):
+
     timeframes = (
         row.get("signal_timeframes", [])
         if signal
@@ -6403,57 +6497,37 @@ def coin_card(
                 )
             )
 
-    if signal:
-
-        card_css = "signal-card"
-        head_css = "signal-card-top"
-        rank_css = "signal-rank"
-        identity_css = "signal-identity"
-        volume_css = "signal-volume-grid"
-        tag = "div"
-
-    else:
-
-        card_css = "coin-card"
-        head_css = "coin-head"
-        rank_css = "rank"
-        identity_css = "coin-title"
-        volume_css = "volume-summary"
-        tag = "article"
-
     rank = row.get(
         "volume_rank" if signal else "rank",
         "-"
     )
 
+    css = "signal-card" if signal else "coin-card"
+
     return f"""
-    <{tag} class="{card_css}">
+    <article class="{css}">
 
-        <div class="{head_css}">
+        <div class="coin-head">
 
-            <div class="{identity_css}">
+            <span class="rank">#{rank}</span>
 
-                <span class="{rank_css}">#{rank}</span>
+            <div class="coin-name-block">
 
-                <div class="coin-name-block">
+                <strong class="coin-name">
+                    {html.escape(row["name"])}
+                </strong>
 
-                    <b class="signal-coin-name">
-                        {html.escape(row["name"])}
-                    </b>
-
-                    {coin_subline_html(row)}
-
-                </div>
+                {coin_subline_html(row)}
 
             </div>
 
         </div>
 
-        {volume_grid_html(row, volume_css)}
+        {volume_grid_html(row)}
 
         {''.join(sections)}
 
-    </{tag}>
+    </article>
     """
 
 
@@ -6462,6 +6536,7 @@ def coin_card(
 # =========================================================
 
 def signal_section(reservation_states=None):
+
     active = get_active_timeframes()
 
     conditions = [
@@ -6473,7 +6548,7 @@ def signal_section(reservation_states=None):
     if not active:
 
         body = """
-        <div class="signal-empty">
+        <div class="empty">
             SIGNAL 시간봉 설정이 없습니다.
         </div>
         """
@@ -6481,7 +6556,7 @@ def signal_section(reservation_states=None):
     elif not conditions:
 
         body = """
-        <div class="signal-empty">
+        <div class="empty">
             활성화된 SIGNAL 조건이 없습니다.
         </div>
         """
@@ -6489,8 +6564,8 @@ def signal_section(reservation_states=None):
     elif not latest_signal_data:
 
         body = """
-        <div class="signal-empty">
-            현재 SIGNAL 종목 없음
+        <div class="empty">
+            현재 RSI 다이버전스 SIGNAL 종목 없음
         </div>
         """
 
@@ -6510,51 +6585,59 @@ def signal_section(reservation_states=None):
         for x in active
     )
 
-    if conditions:
-
-        texts = [
-            "시간봉별 활성 조건 모두 통과",
-            *conditions
-        ]
-
-    else:
-        texts = ["활성화된 SIGNAL 조건 없음"]
-
-    texts.extend([
-        f"검사 시간봉: {timeframe_text}",
-        "활성 시간봉 중 하나라도 통과하면 SIGNAL 선정"
-    ])
-
     condition_html = "".join(
         f"<span>{html.escape(text)}</span>"
-        for text in texts
+        for text in conditions
+    )
+
+    legend = "".join(
+        divergence_badge(signal_type)
+        for signal_type in get_enabled_divergences()
     )
 
     return f"""
-    <section class="signal-panel">
+    <section class="panel signal-panel">
 
         <div class="panel-heading">
 
-            <div class="heading-title">
+            <strong>
+                RSI DIVERGENCE SIGNAL
 
-                <span class="heading-mark signal-mark"></span>
-
-                SIGNAL
-
-                <span class="heading-count">
+                <span class="count">
                     {len(latest_signal_data)}
                 </span>
+            </strong>
 
-            </div>
-
-            <span class="update-time">
+            <small>
                 {timeframe_text} · TOP {TOP_N}
-            </span>
+            </small>
 
         </div>
 
+        <div class="signal-legend">
+            {legend}
+        </div>
+
         <div class="signal-condition">
+
+            <span>
+                RSI {RSI_PERIOD}
+            </span>
+
+            <span>
+                탐색 {DIVERGENCE_LOOKBACK}봉
+            </span>
+
+            <span>
+                좌 {DIVERGENCE_LEFT} / 우 {DIVERGENCE_RIGHT}
+            </span>
+
+            <span>
+                확정봉 기준
+            </span>
+
             {condition_html}
+
         </div>
 
         <div class="signal-list">
@@ -6566,10 +6649,11 @@ def signal_section(reservation_states=None):
 
 
 # =========================================================
-# TOP 거래대금 영역
+# 거래대금 TOP 영역
 # =========================================================
 
 def ranking_section(reservation_states=None):
+
     if latest_upbit_data:
 
         cards = "".join(
@@ -6583,25 +6667,23 @@ def ranking_section(reservation_states=None):
     else:
 
         cards = f"""
-        <div class="signal-empty">
+        <div class="empty">
             현재 거래대금 TOP{TOP_N} 데이터 없음
         </div>
         """
 
     return f"""
-    <section class="ranking-panel">
+    <section class="panel">
 
         <div class="panel-heading">
 
-            <div class="heading-title">
-                <span class="heading-mark reservation-mark"></span>
-                RANKING
-                <span>TOP {TOP_N}</span>
-            </div>
+            <strong>
+                RANKING TOP {TOP_N}
+            </strong>
 
-            <span class="update-time">
-                업비트 거래대금 순
-            </span>
+            <small>
+                업비트 24시간 거래대금 순
+            </small>
 
         </div>
 
@@ -6612,7 +6694,7 @@ def ranking_section(reservation_states=None):
 
 
 # =========================================================
-# 컴팩트 대시보드 CSS
+# 컴팩트 모바일 대시보드 CSS
 # =========================================================
 
 CSS = """
@@ -6624,25 +6706,19 @@ CSS = """
     --panel2:#182536;
     --panel3:#0b1420;
     --line:#29394b;
-    --line-soft:#213043;
+    --soft:#213043;
     --text:#edf2f7;
     --muted:#94a3b8;
     --green:#35d6a0;
     --red:#ff7485;
     --yellow:#e8c56e;
     --blue:#60a5fa;
-    --green-soft:rgba(53,214,160,.10);
-    --red-soft:rgba(255,116,133,.10);
-    --fs-main:15px;
-    --fs-section:12px;
-    --fs-coin:14px;
-    --fs-value:12px;
-    --fs-content:11px;
-    --fs-small:10px;
-    --fs-tiny:9px;
+    --orange:#ffab51;
 }
 
-* {box-sizing:border-box;}
+* {
+    box-sizing:border-box;
+}
 
 html {
     min-height:100%;
@@ -6653,91 +6729,159 @@ html {
 body {
     width:100%;
     max-width:1000px;
-    min-height:100vh;
     margin:0 auto;
     padding:7px;
     background:var(--bg);
     color:var(--text);
     font-family:-apple-system,BlinkMacSystemFont,
         "Noto Sans KR","Malgun Gothic",Arial,sans-serif;
-    font-size:var(--fs-content);
+    font-size:11px;
     line-height:1.25;
     letter-spacing:-.2px;
 }
 
-button {font-family:inherit;}
-section {margin-bottom:6px;}
-.up {color:var(--green)!important;font-weight:900;}
-.down {color:var(--red)!important;font-weight:900;}
-.yellow {color:var(--yellow)!important;}
-.zero {color:var(--muted);font-weight:700;}
+button {
+    appearance:none;
+    -webkit-appearance:none;
+    font-family:inherit;
+    font-weight:900;
+    cursor:pointer;
+    touch-action:manipulation;
+}
+
+button:active:not(:disabled) {
+    filter:brightness(1.25);
+}
+
+button:disabled {
+    opacity:.45;
+    cursor:default;
+}
+
+button:focus-visible {
+    outline:2px solid white;
+    outline-offset:1px;
+}
+
+small {
+    color:var(--muted);
+    font-size:9px;
+    font-weight:700;
+}
+
+.up {
+    color:var(--green)!important;
+    font-weight:900;
+}
+
+.down {
+    color:var(--red)!important;
+    font-weight:900;
+}
+
+.yellow {
+    color:var(--yellow)!important;
+}
+
+.zero {
+    color:var(--muted);
+}
+
+section {
+    margin-bottom:6px;
+}
+
+.panel {
+    overflow:hidden;
+    border:1px solid var(--line);
+    border-radius:6px;
+    background:var(--panel);
+}
+
+.panel-heading {
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:5px;
+    min-height:30px;
+    padding:5px 7px;
+    background:var(--panel2);
+    border-bottom:1px solid var(--line);
+    font-size:12px;
+}
+
+.count {
+    display:inline-flex;
+    padding:2px 5px;
+    border-radius:3px;
+    color:var(--green);
+    background:rgba(53,214,160,.12);
+    font-size:9px;
+    font-weight:900;
+}
+
+.empty {
+    padding:16px 5px;
+    color:var(--muted);
+    text-align:center;
+}
 
 
-/* 상단 타이틀 */
+/* 상단 */
 
 .dashboard-header {
     display:flex;
     align-items:center;
     justify-content:space-between;
-    gap:6px;
+    gap:5px;
+    padding:4px 1px 7px;
     margin-bottom:6px;
-    padding:4px 1px 6px;
     border-bottom:1px solid var(--line);
 }
 
 .dashboard-brand {
     display:flex;
     align-items:center;
-    gap:5px;
-    min-width:0;
+    gap:6px;
 }
 
 .dashboard-logo {
-    width:25px;
-    height:25px;
-    flex:0 0 25px;
     display:flex;
-    align-items:center;
     justify-content:center;
-    background:#11342c;
+    align-items:center;
+    width:26px;
+    height:26px;
     color:var(--green);
+    background:#11342c;
     border:1px solid #24674f;
     border-radius:5px;
-    font-size:15px;
+    font-size:16px;
     font-weight:900;
 }
 
 .dashboard-title {
     margin:0;
-    color:#f1f5f9;
-    font-size:var(--fs-main);
+    font-size:15px;
     font-weight:900;
-    letter-spacing:-.5px;
-    line-height:1.1;
 }
 
 .dashboard-subtitle {
     margin-top:3px;
     color:var(--muted);
-    font-size:var(--fs-tiny);
+    font-size:9px;
 }
 
 .dashboard-status {
     display:flex;
     flex-direction:column;
     align-items:flex-end;
-    gap:2px;
-    flex:0 0 auto;
+    gap:3px;
 }
 
 .server-status {
-    display:inline-flex;
-    align-items:center;
-    gap:4px;
-    padding:2px 5px;
     color:var(--green);
     background:#142e28;
-    border:1px solid #245343;
+    padding:2px 5px;
     border-radius:3px;
     font-size:8px;
     font-weight:900;
@@ -6746,193 +6890,133 @@ section {margin-bottom:6px;}
 .server-status.waiting {
     color:var(--yellow);
     background:#31291b;
-    border-color:#6a5734;
-}
-
-.status-dot,.state-dot,.heading-mark {
-    display:inline-block;
-    width:5px;
-    height:5px;
-    background:currentColor;
-    border-radius:50%;
-}
-
-.dashboard-time {
-    color:var(--muted);
-    font-size:var(--fs-tiny);
 }
 
 
-/* BTC 시황 */
+/* BTC */
 
 .btc-panel {
     padding:7px;
     background:linear-gradient(135deg,#182738,#101a27);
-    border:1px solid #304458;
-    border-radius:6px;
-    overflow:hidden;
+    border-color:#304458;
 }
 
-.btc-top,.btc-main {
+.btc-header,
+.btc-main {
     display:flex;
     align-items:center;
     justify-content:space-between;
     gap:5px;
 }
 
-.btc-top {margin-bottom:4px;}
-
-.btc-label {
+.btc-header strong {
     display:flex;
     align-items:center;
     gap:5px;
-    color:var(--text);
-    font-size:var(--fs-section);
-    font-weight:900;
+    font-size:12px;
 }
 
 .btc-logo {
-    width:22px;
-    height:22px;
-    display:flex;
+    display:inline-flex;
     align-items:center;
     justify-content:center;
-    color:#fff;
-    background:#f5a623;
+    width:22px;
+    height:22px;
     border-radius:50%;
+    background:#f5a623;
+    color:white;
     font-size:16px;
-    font-weight:900;
 }
 
-.market-tag {
-    padding:2px 4px;
-    background:#26384b;
-    color:#b8c7d8;
-    border-radius:3px;
-    font-size:8px;
-    font-weight:900;
+.btc-main {
+    margin:5px 0;
 }
 
 .btc-price {
-    color:#f1f5f9;
     font-size:23px;
     font-weight:900;
     letter-spacing:-.6px;
-    font-variant-numeric:tabular-nums;
 }
 
 .btc-change {
     font-size:13px;
-    font-weight:900;
 }
 
 .btc-candle-section {
     margin-top:6px;
-    padding-top:5px;
+    padding-top:4px;
     border-top:1px solid var(--line);
 }
 
 
-/* 자동 시장가 매수 */
+/* 자동매수 */
 
-.auto-buy-panel {
+.auto-panel {
     padding:7px;
-    background:var(--panel);
-    border:1px solid var(--line);
-    border-radius:6px;
-    overflow:hidden;
 }
 
-.auto-panel-active {
-    border-color:#28765b;
+.auto-panel.active {
     background:linear-gradient(145deg,#132b29,#131e2d 65%);
+    border-color:#28765b;
 }
 
-.auto-panel-inactive {
-    border-color:#394451;
-}
-
-.auto-buy-header {
+.auto-header {
     display:flex;
     align-items:center;
     justify-content:space-between;
-    gap:5px;
     margin-bottom:5px;
-}
-
-.auto-buy-title {
-    display:flex;
-    align-items:center;
-    gap:5px;
-    color:#f1f5f9;
-    font-size:var(--fs-section);
-    font-weight:900;
-}
-
-.auto-timeframe {
-    color:var(--muted);
-    font-size:var(--fs-tiny);
-    font-weight:700;
+    font-size:12px;
 }
 
 .auto-state {
-    display:inline-flex;
-    align-items:center;
-    justify-content:center;
-    gap:4px;
     min-width:45px;
-    min-height:20px;
-    padding:2px 6px;
+    text-align:center;
+    padding:3px 6px;
     border-radius:4px;
     font-size:10px;
     font-weight:900;
 }
 
-.auto-on {
+.auto-state.active {
     color:#66edb8;
     background:#174a39;
-    border:1px solid #35d6a0;
+    border:1px solid var(--green);
 }
 
-.auto-off {
+.auto-state.inactive {
     color:#ff8794;
     background:#382630;
     border:1px solid #744553;
 }
 
-.auto-buy-grid {
+.auto-grid {
     display:grid;
     grid-template-columns:repeat(3,minmax(0,1fr));
     gap:4px;
 }
 
-.auto-stat {
-    min-width:0;
-    min-height:42px;
+.auto-grid > div {
     display:flex;
     flex-direction:column;
     align-items:center;
     justify-content:center;
     gap:3px;
-    padding:3px;
+    min-height:42px;
     background:var(--panel3);
     border:1px solid var(--line);
     border-radius:4px;
 }
 
-.auto-stat > span {
+.auto-grid span {
     color:var(--muted);
-    font-size:var(--fs-tiny);
-    font-weight:700;
+    font-size:9px;
 }
 
-.auto-stat strong {
+.auto-grid strong {
     font-size:15px;
-    font-weight:900;
-    line-height:1.1;
 }
 
-.auto-buy-buttons {
+.auto-buttons {
     display:grid;
     grid-template-columns:1fr 1fr;
     gap:4px;
@@ -6940,215 +7024,118 @@ section {margin-bottom:6px;}
 }
 
 .auto-control {
-    min-height:32px;
+    min-height:33px;
     padding:3px;
-    appearance:none;
-    -webkit-appearance:none;
-    color:white;
     border-radius:4px;
+    color:white;
     font-size:11px;
-    font-weight:900;
-    cursor:pointer;
-    touch-action:manipulation;
 }
 
-.auto-enable {
+.enable {
     background:#168653;
-    border:1px solid #35d6a0;
+    border:1px solid var(--green);
 }
 
-.auto-disable {
+.disable {
     background:#a83242;
-    border:1px solid #ff7485;
+    border:1px solid var(--red);
 }
 
 .auto-control:disabled {
-    color:#8392a5;
     background:#263344;
     border:1px solid #3b4c5e;
-    cursor:default;
+    color:#a1b2c5;
+    opacity:.7;
 }
 
-.auto-panel-active .auto-enable:disabled {
-    color:#52ddb0;
-    background:#143a31;
-    border-color:#2e7059;
-}
-
-.auto-panel-inactive .auto-disable:disabled {
-    color:#f38b99;
-    background:#352630;
-    border-color:#694451;
-}
-
-.auto-control:active:not(:disabled) {
-    filter:brightness(1.2);
-}
-
-.auto-buy-description {
+.auto-description {
     display:flex;
     align-items:center;
     justify-content:space-between;
     flex-wrap:wrap;
     gap:3px 6px;
-    margin-top:4px;
+    margin-top:5px;
     color:var(--muted);
-    font-size:var(--fs-tiny);
+    font-size:9px;
     font-weight:700;
 }
 
-.auto-panel-active .auto-buy-description > span:first-child {
+.auto-panel.active .auto-description span:first-child {
     color:var(--green);
-}
-
-
-/* 공통 패널 */
-
-.signal-panel,.reservation-panel,.coin-card,.ranking-panel {
-    overflow:hidden;
-    background:var(--panel);
-    border:1px solid var(--line);
-    border-radius:6px;
-}
-
-.panel-heading {
-    display:flex;
-    align-items:center;
-    justify-content:space-between;
-    gap:5px;
-    min-height:29px;
-    padding:4px 6px;
-    background:var(--panel2);
-    border-bottom:1px solid var(--line);
-}
-
-.heading-title {
-    display:flex;
-    align-items:center;
-    flex-wrap:wrap;
-    gap:4px;
-    font-size:var(--fs-section);
-    font-weight:900;
-}
-
-.heading-mark {
-    color:var(--green);
-    flex:0 0 5px;
-}
-
-.signal-mark {
-    box-shadow:0 0 5px rgba(53,214,160,.5);
-}
-
-.reservation-mark {color:var(--yellow);}
-.market-buy-history-mark {color:var(--green);}
-
-.heading-count {
-    min-width:16px;
-    padding:2px 4px;
-    color:var(--green);
-    background:var(--green-soft);
-    border-radius:3px;
-    font-size:var(--fs-tiny);
-    font-weight:900;
-    text-align:center;
-    white-space:nowrap;
-}
-
-.reservation-count {
-    color:var(--yellow);
-    background:rgba(232,197,110,.12);
-}
-
-.auto-count {
-    color:#81d6f2;
-    background:rgba(96,165,250,.15);
-}
-
-.update-time {
-    flex:0 0 auto;
-    color:var(--muted);
-    font-size:var(--fs-tiny);
-    white-space:nowrap;
 }
 
 
 /* 거래대금 */
 
-.btc-volume-grid,.signal-volume-grid,.volume-summary {
+.volume-grid {
     display:grid;
     grid-template-columns:repeat(3,minmax(0,1fr));
-    width:100%;
     background:var(--panel3);
+    border-top:1px solid var(--soft);
+    border-bottom:1px solid var(--soft);
 }
 
-.btc-volume-grid {
-    margin-top:5px;
-    border:1px solid var(--line);
-    border-radius:4px;
-    overflow:hidden;
-}
-
-.signal-volume-grid,.volume-summary {
-    border-top:1px solid var(--line-soft);
-    border-bottom:1px solid var(--line-soft);
-}
-
-.btc-volume-grid > div,
-.signal-volume-grid > div,
-.volume-summary > div {
+.volume-grid > div {
     min-width:0;
     min-height:34px;
     display:flex;
     flex-direction:column;
     align-items:center;
     justify-content:center;
-    gap:3px;
     padding:3px 2px;
+    gap:3px;
     text-align:center;
 }
 
-.btc-volume-grid > div + div,
-.signal-volume-grid > div + div,
-.volume-summary > div + div {
+.volume-grid > div + div {
     border-left:1px solid var(--line);
 }
 
-.btc-volume-grid span,
-.signal-volume-grid span,
-.volume-summary span {
+.volume-grid span {
     color:var(--muted);
-    font-size:var(--fs-tiny);
+    font-size:9px;
     font-weight:700;
 }
 
-.btc-volume-grid strong,
-.signal-volume-grid strong,
-.volume-summary strong {
-    color:var(--text);
-    font-size:var(--fs-value);
+.volume-grid strong {
+    font-size:12px;
     font-weight:900;
     white-space:nowrap;
 }
 
-.btc-volume-grid strong {color:var(--yellow);}
+.btc-volume {
+    border:1px solid var(--line);
+    border-radius:4px;
+}
+
+.btc-volume strong {
+    color:var(--yellow);
+}
 
 
-/* SIGNAL 및 코인 정보 */
+/* SIGNAL */
 
-.signal-condition {
+.signal-list {
+    padding:3px;
+}
+
+.signal-condition,
+.signal-legend {
     display:flex;
     align-items:center;
     gap:4px;
-    padding:4px 5px;
-    overflow-x:auto;
+    padding:5px;
     background:#101a27;
     border-bottom:1px solid var(--line);
+    overflow-x:auto;
     scrollbar-width:none;
     white-space:nowrap;
 }
 
-.signal-condition::-webkit-scrollbar {display:none;}
+.signal-condition::-webkit-scrollbar,
+.signal-legend::-webkit-scrollbar {
+    display:none;
+}
 
 .signal-condition span {
     flex:0 0 auto;
@@ -7157,55 +7144,50 @@ section {margin-bottom:6px;}
     background:#1c2a39;
     border:1px solid #2b3c50;
     border-radius:3px;
-    font-size:var(--fs-tiny);
-    font-weight:700;
+    font-size:9px;
 }
 
-.signal-list {
-    width:100%;
-    padding:3px;
-}
-
-.signal-card {
-    margin-bottom:4px;
+.signal-card,
+.coin-card {
     overflow:hidden;
     background:var(--panel);
     border:1px solid #344557;
     border-radius:5px;
 }
 
-.signal-card:last-child {margin-bottom:0;}
+.signal-card {
+    margin-bottom:4px;
+}
 
-.signal-card-top,.coin-head {
+.signal-card:last-child {
+    margin-bottom:0;
+}
+
+.coin-card {
+    margin:4px;
+}
+
+.coin-head {
     display:flex;
     align-items:center;
-    justify-content:space-between;
-    gap:5px;
+    gap:6px;
     min-height:34px;
     padding:5px 6px;
     background:var(--panel2);
 }
 
-.signal-identity,.coin-title {
-    display:flex;
-    align-items:center;
-    gap:5px;
-    min-width:0;
-    width:100%;
-}
-
-.signal-rank,.rank {
+.rank {
     display:inline-flex;
     align-items:center;
     justify-content:center;
-    min-width:24px;
+    min-width:23px;
     min-height:20px;
     padding:2px 4px;
     color:var(--yellow);
     background:#302c25;
     border:1px solid #544a33;
     border-radius:3px;
-    font-size:var(--fs-small);
+    font-size:10px;
     font-weight:900;
 }
 
@@ -7213,15 +7195,13 @@ section {margin-bottom:6px;}
     display:flex;
     align-items:center;
     flex-wrap:wrap;
-    gap:3px 8px;
     min-width:0;
+    gap:3px 8px;
 }
 
-.signal-coin-name,.coin-title b {
-    color:#f1f5f9;
-    font-size:var(--fs-coin);
+.coin-name {
+    font-size:14px;
     font-weight:900;
-    line-height:1.2;
 }
 
 .coin-subline {
@@ -7230,66 +7210,37 @@ section {margin-bottom:6px;}
     flex-wrap:wrap;
     gap:3px 6px;
     color:#a8b6c7;
-    font-size:var(--fs-tiny);
-    font-weight:700;
+    font-size:9px;
 }
 
-.coin-sub-price,.coin-sub-change,.coin-sub-status {
-    display:inline-flex;
-    align-items:center;
-    flex-wrap:wrap;
-    gap:3px;
-}
-
-.coin-sub-price strong,.coin-sub-change strong {
-    color:var(--text);
+.coin-subline strong,
+.coin-subline .up,
+.coin-subline .down,
+.coin-subline .zero {
     font-size:12px;
     font-weight:900;
 }
 
-.coin-sub-change .up,
-.coin-sub-change .down,
-.coin-sub-change .zero {
-    font-size:12px;
+.coin-subline strong {
+    color:var(--text);
 }
 
-.coin-card {margin:4px;}
-
-.signal-empty {
-    min-height:42px;
-    display:flex;
-    align-items:center;
-    justify-content:center;
-    padding:6px;
-    color:#93a4b6;
-    font-size:var(--fs-content);
-    text-align:center;
-}
-
-
-/* 유의종목 및 시장경보 */
-
-.market-status-badge,.four-hour-pass-badge {
-    display:inline-flex;
-    align-items:center;
-    justify-content:center;
+.warning-badge,
+.caution-badge {
     padding:2px 4px;
     border-radius:3px;
-    font-size:var(--fs-tiny);
+    font-size:9px;
     font-weight:900;
-    white-space:nowrap;
 }
 
-.market-status-warning {
-    color:white;
+.warning-badge {
     background:#b82f45;
-    border:1px solid #ff7485;
+    color:white;
 }
 
-.market-status-caution {
+.caution-badge {
     color:#17130a;
     background:var(--yellow);
-    border:1px solid #ffdf8a;
 }
 
 
@@ -7299,9 +7250,7 @@ section {margin-bottom:6px;}
     border-bottom:1px solid var(--line);
 }
 
-.timeframe-analysis:last-child {border-bottom:0;}
-
-.timeframe-analysis-heading {
+.timeframe-heading {
     min-height:25px;
     display:flex;
     align-items:center;
@@ -7309,179 +7258,195 @@ section {margin-bottom:6px;}
     gap:4px;
     padding:3px 5px;
     background:#172332;
+    font-size:10px;
 }
 
-.timeframe-analysis-heading strong {
-    color:var(--text);
-    font-size:var(--fs-small);
-    font-weight:900;
-}
-
-.candle-heading-meta {
+.timeframe-heading small {
     margin-left:auto;
-    color:var(--muted);
-    font-size:var(--fs-tiny);
-    white-space:nowrap;
 }
 
-
-/* EMA 배열 배지 */
-
-.ema-alignment-badge,
-.candle-alignment-count,
-.timeframe-pass,
-.timeframe-fail,
-.four-hour-pass-badge {
+.pass,
+.fail,
+.alignment-small,
+.alignment-badge {
     display:inline-flex;
     align-items:center;
     justify-content:center;
     padding:2px 4px;
     border-radius:3px;
-    font-size:var(--fs-tiny);
+    font-size:9px;
     font-weight:900;
     line-height:1.1;
     white-space:nowrap;
 }
 
-.ema-bullish-badge,
-.candle-alignment-bullish,
-.timeframe-pass,
-.four-hour-pass-badge {
+.pass,
+.alignment-bullish {
     color:var(--green);
     background:rgba(53,214,160,.12);
     border:1px solid rgba(53,214,160,.4);
 }
 
-.ema-bearish-badge,
-.candle-alignment-bearish {
+.alignment-bearish {
     color:var(--red);
     background:rgba(255,116,133,.12);
     border:1px solid rgba(255,116,133,.4);
 }
 
-.timeframe-fail {
-    color:#94a3b8;
-    background:rgba(148,163,184,.10);
+.fail {
+    color:var(--muted);
+    background:rgba(148,163,184,.1);
     border:1px solid rgba(148,163,184,.25);
 }
 
-.candle-alignment-count {
+.alignment-small {
     max-width:100%;
     margin-top:1px;
     padding:1px 2px;
-    border-radius:2px;
     font-size:7px;
 }
 
 
-/* 최근 캔들 카드 */
+/* 다이버전스 배지 */
 
-.three-candle-section {
+.div-badge {
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    flex:0 0 auto;
+    padding:3px 5px;
+    border-radius:3px;
+    white-space:nowrap;
+    font-size:9px;
+    font-weight:900;
+    line-height:1.1;
+}
+
+.div-bullish {
+    color:#65f6bb;
+    background:#124633;
+    border:1px solid #35d6a0;
+}
+
+.div-bearish {
+    color:#ff9aa8;
+    background:#522333;
+    border:1px solid #ff7485;
+}
+
+.div-hidden-bullish {
+    color:#9acbff;
+    background:#163e69;
+    border:1px solid #60a5fa;
+}
+
+.div-hidden-bearish {
+    color:#ffc083;
+    background:#583817;
+    border:1px solid #ffab51;
+}
+
+.div-small {
+    padding:1px 3px;
+    font-size:7px;
+}
+
+.div-summary {
+    padding:3px 5px;
+    background:#101a27;
+    border-bottom:1px solid var(--line);
+}
+
+.div-detail {
+    padding:4px 0;
+}
+
+.div-detail + .div-detail {
+    border-top:1px solid var(--line);
+}
+
+.div-detail-head,
+.div-detail-values {
+    display:flex;
+    align-items:center;
+    flex-wrap:wrap;
+    gap:3px 7px;
+    color:#a9bbcd;
+    font-size:9px;
+}
+
+.div-detail-values {
+    margin-top:4px;
+    justify-content:space-between;
+    color:#c5d4e4;
+}
+
+.div-detail-values strong {
+    color:var(--yellow);
+}
+
+
+/* 캔들 */
+
+.candle-section {
     padding:5px 4px;
     background:var(--panel3);
 }
 
-.three-candle-heading,.btc-candle-heading {
-    display:flex;
-    align-items:center;
-    flex-wrap:wrap;
-    gap:4px;
-    margin-bottom:4px;
-    color:#a9bacc;
-    font-size:var(--fs-small);
-    font-weight:800;
-}
-
-.three-candle-list {
+.candle-list {
     display:grid;
     width:100%;
     gap:3px;
 }
 
-.three-candle-item {
+.candle-item {
     min-width:0;
-    height:108px;
+    height:122px;
     display:grid;
-    grid-template-rows:29px minmax(0,1fr) 13px 14px 12px;
+    grid-template-rows:29px 12px minmax(0,1fr) 13px 14px 12px;
     row-gap:2px;
-    align-items:stretch;
+    align-items:center;
     padding:3px 1px;
     background:#142131;
     border:1px solid #304052;
     border-radius:4px;
     overflow:hidden;
+    text-align:center;
 }
 
-.three-candle-label {
+.candle-label {
     display:flex;
     flex-direction:column;
     align-items:center;
     justify-content:center;
     min-width:0;
-    min-height:0;
-    width:100%;
-    text-align:center;
-    line-height:1.05;
+    line-height:1.1;
+    color:#cbd5e1;
+    font-size:8px;
+    font-weight:800;
     white-space:nowrap;
     overflow:hidden;
 }
 
-.candle-date {
-    color:#cbd5e1;
-    font-size:8px;
-    font-weight:800;
-}
-
-.candle-time {
-    display:flex;
-    align-items:center;
-    justify-content:center;
-    gap:2px;
-    margin-top:1px;
-    color:#91a4b8;
-    font-size:8px;
-    font-weight:700;
-}
-
-.candle-live {
+.live {
     color:var(--yellow);
     font-size:6px;
     font-weight:900;
 }
 
-.three-candle-pattern,
-.three-candle-change,
-.three-candle-rsi,
-.three-candle-volume {
+.candle-div {
     display:flex;
     align-items:center;
     justify-content:center;
-    width:100%;
-    min-width:0;
-    min-height:0;
+    height:12px;
+    gap:1px;
     overflow:hidden;
 }
 
-.pattern-box,.candle-display-row,.candle-pattern-visual {
+.candle-visual {
     display:flex;
     align-items:center;
     justify-content:center;
-}
-
-.pattern-box {
-    flex:1 1 auto;
-    min-width:0;
-}
-
-.candle-display-row {
-    width:100%;
-    height:100%;
-}
-
-.candle-pattern-visual {
-    position:relative;
-    width:30px;
-    min-width:30px;
     height:28px;
     transform:scale(.8);
 }
@@ -7501,7 +7466,6 @@ section {margin-bottom:6px;}
     height:27px;
     transform:translateX(-50%);
     background:#aab6c1;
-    z-index:1;
 }
 
 .mini-candle .body {
@@ -7509,46 +7473,38 @@ section {margin-bottom:6px;}
     left:1px;
     width:8px;
     min-height:1px;
-    z-index:2;
     border-radius:1px;
+    z-index:2;
 }
 
-.mini-candle.bullish .body {background:var(--green);}
-.mini-candle.bearish .body {background:var(--red);}
-.mini-candle.neutral .body {background:#aab6c1;}
+.mini-candle.bullish .body {
+    background:var(--green);
+}
 
+.mini-candle.bearish .body {
+    background:var(--red);
+}
 
-/* 캔들 변동률 및 거래대금 */
+.mini-candle.neutral .body {
+    background:#aab6c1;
+}
 
-.candle-change,.candle-trade-value {
-    display:flex;
-    align-items:center;
-    justify-content:center;
-    width:100%;
+.candle-change,
+.candle-volume {
     font-weight:900;
-    line-height:1;
     white-space:nowrap;
     overflow:hidden;
+    line-height:1;
 }
 
 .candle-change {
-    height:13px;
     font-size:9px;
 }
 
-.candle-trade-value {
-    height:12px;
+.candle-volume {
     color:var(--yellow);
     font-size:8px;
 }
-
-.candle-change-up {color:var(--green);}
-.candle-change-down {color:var(--red);}
-.candle-change-zero {color:#aab9c6;}
-.candle-change-none {color:#71808c;}
-
-
-/* RSI */
 
 .rsi-value {
     display:flex;
@@ -7556,6 +7512,7 @@ section {margin-bottom:6px;}
     justify-content:center;
     width:100%;
     height:14px;
+    min-width:0;
     padding:1px;
     color:#aab9c6;
     background:#1b2935;
@@ -7563,194 +7520,116 @@ section {margin-bottom:6px;}
     border-radius:3px;
     font-size:8px;
     font-weight:800;
-    line-height:1;
     white-space:nowrap;
+    overflow:hidden;
 }
 
-.rsi-value.rsi-low {
+.rsi-low {
     color:var(--red);
     background:rgba(255,116,133,.14);
     border-color:#a75365;
 }
 
-.rsi-value.rsi-middle {
+.rsi-middle {
     color:var(--green);
     background:rgba(53,214,160,.14);
     border-color:#297b60;
 }
 
-.rsi-value.rsi-high {
+.rsi-high {
     color:var(--yellow);
     background:rgba(232,197,110,.14);
     border-color:#8f7849;
 }
 
-.rsi-value.rsi-unavailable {
-    color:#71808c;
-    background:#141e27;
-    border-color:#26343f;
+
+/* 기존 RSI 돌파 강조 */
+
+.rsi-break-high {
+    background:rgba(255,215,0,.23);
+    border-color:#ffd700;
+}
+
+.rsi-break-low {
+    background:rgba(255,45,65,.23);
+    border-color:#ff4055;
 }
 
 
-/* EMA 골든크로스 / 데드크로스 */
+/* 일반 상승 다이버전스 */
 
-.three-candle-item.ema-golden-cross-card {
-    background:#174c3b;
-    border:1px solid var(--green);
-    box-shadow:
-        inset 0 0 0 1px rgba(53,214,160,.15),
-        0 0 5px rgba(53,214,160,.16);
+.candle-item.card-bullish {
+    background:#154936;
+    border:1px solid #35d6a0;
+    box-shadow:inset 0 0 0 1px rgba(53,214,160,.2);
 }
 
-.ema-golden-cross-card .candle-date,
-.ema-golden-cross-card .candle-time {
-    color:#78f2bf;
-}
-
-.three-candle-item.ema-death-cross-card {
-    background:#4b2633;
-    border:1px solid var(--red);
-    box-shadow:
-        inset 0 0 0 1px rgba(255,116,133,.15),
-        0 0 5px rgba(255,116,133,.16);
-}
-
-.ema-death-cross-card .candle-date,
-.ema-death-cross-card .candle-time {
-    color:#ff9aab;
+.card-bullish .candle-label {
+    color:#80ffd0;
 }
 
 
-/* RSI 상승 / 하락 돌파 */
+/* 일반 하락 다이버전스 */
 
-.three-candle-item.rsi-bullish-breakout-card {
-    background:rgba(255,215,0,.30);
-    border:1px solid #ffd700;
-    box-shadow:
-        inset 0 0 0 1px rgba(255,215,0,.35),
-        0 0 5px rgba(255,215,0,.35);
+.candle-item.card-bearish {
+    background:#502333;
+    border:1px solid #ff7485;
+    box-shadow:inset 0 0 0 1px rgba(255,116,133,.2);
 }
 
-.rsi-bullish-breakout-card .candle-date,
-.rsi-bullish-breakout-card .candle-time {
-    color:#ffe45c;
-}
-
-.rsi-bullish-breakout-card .rsi-value {
-    color:#17130a;
-    background:#ffd700;
-    border-color:#ffe45c;
-    font-weight:900;
-}
-
-.three-candle-item.rsi-bearish-breakout-card {
-    background:rgba(255,45,65,.30);
-    border:1px solid #ff4055;
-    box-shadow:
-        inset 0 0 0 1px rgba(255,45,65,.35),
-        0 0 5px rgba(255,45,65,.35);
-}
-
-.rsi-bearish-breakout-card .candle-date,
-.rsi-bearish-breakout-card .candle-time {
-    color:#ff6575;
-}
-
-.rsi-bearish-breakout-card .rsi-value {
-    color:white;
-    background:#c92d43;
-    border-color:#ff6575;
-    font-weight:900;
+.card-bearish .candle-label {
+    color:#ffa6b1;
 }
 
 
-/* SIGNAL 체크리스트 */
+/* 히든 상승 다이버전스 */
 
-.signal-checklist {
-    padding:5px;
+.candle-item.card-hidden-bullish {
+    background:#153c65;
+    border:1px solid #60a5fa;
+    box-shadow:inset 0 0 0 1px rgba(96,165,250,.2);
+}
+
+.card-hidden-bullish .candle-label {
+    color:#a9d4ff;
+}
+
+
+/* 히든 하락 다이버전스 */
+
+.candle-item.card-hidden-bearish {
+    background:#503416;
+    border:1px solid #ffab51;
+    box-shadow:inset 0 0 0 1px rgba(255,171,81,.2);
+}
+
+.card-hidden-bearish .candle-label {
+    color:#ffd09e;
+}
+
+
+/* 체크리스트 */
+
+.checklist {
     background:#101b28;
-    border-top:1px solid var(--line);
-    border-bottom:1px solid var(--line);
+    padding:5px;
+    font-size:9px;
 }
 
-.checklist-heading {
+.check-item {
     display:flex;
     align-items:center;
     justify-content:space-between;
-    gap:4px;
-    margin-bottom:4px;
-    color:#b7c5d0;
-    font-size:var(--fs-small);
-    font-weight:900;
-}
-
-.checklist-grid {
-    display:grid;
-    grid-template-columns:repeat(2,minmax(0,1fr));
-    gap:3px;
-}
-
-.checklist-item {
-    display:flex;
-    align-items:center;
-    min-width:0;
-    min-height:22px;
-    gap:4px;
-    padding:3px 4px;
+    gap:5px;
+    padding:4px;
+    margin-top:3px;
     background:var(--panel2);
     border:1px solid var(--line);
     border-radius:3px;
 }
 
-.checklist-symbol {
-    display:flex;
-    align-items:center;
-    justify-content:center;
-    width:15px;
-    min-width:15px;
-    height:15px;
-    border-radius:3px;
-    font-size:10px;
-    font-weight:900;
-}
 
-.checklist-label {
-    flex:1;
-    min-width:0;
-    color:#bdc9d3;
-    font-size:var(--fs-tiny);
-    font-weight:700;
-    overflow-wrap:anywhere;
-}
-
-.checklist-status {
-    flex:0 0 auto;
-    font-size:var(--fs-tiny);
-    font-weight:900;
-    white-space:nowrap;
-}
-
-.check-pass {color:var(--green);}
-.check-fail {color:var(--red);}
-.check-unknown {color:#83919c;}
-
-.checklist-symbol.check-pass {
-    background:var(--green-soft);
-    border:1px solid rgba(53,214,160,.35);
-}
-
-.checklist-symbol.check-fail {
-    background:var(--red-soft);
-    border:1px solid rgba(255,116,133,.35);
-}
-
-.checklist-symbol.check-unknown {
-    background:rgba(131,145,156,.12);
-    border:1px solid rgba(131,145,156,.3);
-}
-
-
-/* 손절률 숫자 버튼 */
+/* 손절률 선택 */
 
 .common-buy-panel {
     display:grid;
@@ -7760,29 +7639,27 @@ section {margin-bottom:6px;}
     border-top:1px solid var(--line);
 }
 
-.stop-loss-heading {
+.stop-heading {
     display:flex;
     align-items:center;
     justify-content:space-between;
     color:#dce6ee;
-    font-size:var(--fs-small);
-    font-weight:900;
+    font-size:10px;
 }
 
 .stop-loss-selected {
     color:var(--yellow);
-    font-size:var(--fs-tiny);
+    font-size:9px;
+    font-weight:900;
 }
 
-.stop-loss-grid {
+.stop-grid {
     display:grid;
     grid-template-columns:repeat(10,minmax(0,1fr));
     gap:3px;
 }
 
 .stop-loss-button {
-    appearance:none;
-    -webkit-appearance:none;
     min-width:0;
     min-height:31px;
     padding:0;
@@ -7791,366 +7668,240 @@ section {margin-bottom:6px;}
     border:1px solid #3c4e62;
     border-radius:4px;
     font-size:12px;
-    font-weight:900;
-    line-height:1;
-    cursor:pointer;
-    touch-action:manipulation;
 }
 
 .stop-loss-button.selected {
     color:#17130a;
     background:var(--yellow);
     border-color:#ffdf8a;
-    box-shadow:0 0 4px rgba(232,197,110,.3);
 }
-
-.stop-loss-button:disabled {
-    opacity:.4;
-    cursor:default;
-}
-
-.stop-loss-button:focus-visible,
-.candle-buy-button:focus-visible,
-.auto-control:focus-visible {
-    outline:2px solid white;
-    outline-offset:1px;
-}
-
-
-/* 시장가 / 예약매수 버튼 */
 
 .common-buy-actions {
     display:grid;
-    grid-template-columns:repeat(2,minmax(0,1fr));
+    grid-template-columns:1fr 1fr;
     gap:4px;
 }
 
-.common-buy-actions .candle-buy-button {
-    height:34px;
-    font-size:11px;
-    border-radius:4px;
-}
-
-.common-buy-note {
-    color:#8495a5;
-    font-size:var(--fs-tiny);
-    text-align:right;
-}
-
 .candle-buy-button {
-    appearance:none;
-    -webkit-appearance:none;
     display:flex;
     align-items:center;
     justify-content:center;
-    width:100%;
     min-width:0;
-    height:100%;
-    margin:0;
+    height:34px;
     padding:2px;
     border-radius:4px;
     color:white;
-    font-size:10px;
-    font-weight:900;
-    line-height:1;
+    font-size:11px;
     white-space:nowrap;
     overflow:hidden;
-    cursor:pointer;
-    touch-action:manipulation;
 }
 
-.market-buy-button {
+.market-buy,
+.reserve-sent {
     background:#168653;
     border:1px solid var(--green);
 }
 
-.reserve-buy-button {
+.reserve-buy {
     background:#215da4;
-    border:1px solid #60a5fa;
+    border:1px solid var(--blue);
 }
 
-.reserve-cancel-button {
-    background:#8d3041;
-    border:1px solid var(--red);
-}
-
-.reserve-complete-button {
+.reserve-complete {
     color:#17130a;
     background:var(--yellow);
     border:1px solid #ffdf8a;
 }
 
-.reserve-sent-button {
-    background:#168653;
-    border:1px solid var(--green);
+.reserve-complete:disabled,
+.reserve-sent:disabled,
+.reserve-error:disabled {
+    opacity:1;
 }
 
-.reserve-error-button {
+.reserve-error,
+.cancel-button,
+.delete-button {
     background:#8d3041;
     border:1px solid var(--red);
 }
 
-.candle-buy-button:disabled {
-    opacity:.4;
-    cursor:default;
+.buy-note {
+    text-align:right;
+    color:var(--muted);
+    font-size:9px;
 }
 
-.reserve-complete-button:disabled,
-.reserve-sent-button:disabled,
-.reserve-error-button:disabled {
-    opacity:1;
-}
 
-.candle-buy-button:active:not(:disabled) {
-    filter:brightness(1.25);
-}
+/* 시장가 및 예약매수 기록 */
 
-.candle-buy-button.processing {opacity:.6;}
-
-
-/* 예약매수 및 매수 기록 */
-
-.reservation-item {
+.history-item {
     display:flex;
     align-items:center;
     justify-content:space-between;
     gap:5px;
-    padding:5px 6px;
+    padding:6px;
     border-bottom:1px solid var(--line);
 }
 
-.reservation-item:last-child {border-bottom:0;}
+.history-item:last-child {
+    border-bottom:0;
+}
 
-.reservation-info {
+.history-info {
     flex:1;
     min-width:0;
 }
 
-.reservation-title {
+.history-title {
     display:flex;
     align-items:center;
     flex-wrap:wrap;
     gap:3px 5px;
     color:#aab9c8;
-    font-size:var(--fs-small);
+    font-size:10px;
 }
 
-.reservation-title strong {
+.history-title strong {
     color:var(--text);
-    font-size:var(--fs-coin);
-    font-weight:900;
+    font-size:14px;
 }
 
-.reservation-status {
-    color:var(--yellow);
-    font-size:var(--fs-tiny);
-    font-weight:900;
-}
-
-.reservation-time {
-    margin-top:3px;
+.history-time {
+    font-size:9px;
     color:#aab8c4;
-    font-size:var(--fs-tiny);
-}
-
-.reservation-error {
     margin-top:3px;
-    color:var(--red);
-    font-size:var(--fs-tiny);
 }
 
-.reservation-list-cancel {
-    width:61px;
-    min-width:61px;
-    height:27px;
-}
-
-.auto-source-badge,.manual-source-badge {
-    display:inline-flex;
-    align-items:center;
-    justify-content:center;
+.source {
     padding:2px 4px;
     border-radius:3px;
-    font-size:8px;
     font-weight:900;
-    line-height:1.1;
+    font-size:8px;
 }
 
-.auto-source-badge {
+.source.auto {
     color:#72e8b7;
     background:#174a39;
-    border:1px solid #328364;
 }
 
-.manual-source-badge {
+.source.manual {
     color:#a9c5e5;
     background:#263c52;
-    border:1px solid #405b75;
 }
 
-.auto-reservation-item {
-    border-left:2px solid #328364;
-}
-
-.market-buy-history-item,.reservation-completed-item {
-    background:rgba(53,214,160,.04);
-}
-
-.market-buy-pending-item {
-    background:rgba(232,197,110,.05);
-}
-
-.market-buy-failed-item {
-    background:rgba(255,116,133,.05);
-}
-
-.buy-history-detail {
+.history-actions {
     display:flex;
     align-items:center;
-    flex-wrap:wrap;
-    gap:2px 6px;
-    margin-top:3px;
-    color:#aab8c4;
-    font-size:var(--fs-tiny);
-    font-weight:700;
+    gap:4px;
+    flex:0 0 auto;
 }
 
-.buy-completed-badge {
-    display:inline-flex;
-    align-items:center;
-    justify-content:center;
-    flex:0 0 auto;
-    min-width:62px;
-    min-height:25px;
-    padding:3px 4px;
-    color:var(--green);
-    background:rgba(53,214,160,.12);
-    border:1px solid rgba(53,214,160,.5);
+.history-status {
+    padding:5px 4px;
+    border:1px solid var(--line);
     border-radius:3px;
-    font-size:var(--fs-tiny);
-    font-weight:900;
+    font-size:9px;
     white-space:nowrap;
 }
 
-.buy-pending-badge,.buy-unknown-badge {
-    color:var(--yellow);
-    background:rgba(232,197,110,.12);
-    border-color:rgba(232,197,110,.5);
-}
-
-.buy-failed-badge {
-    color:var(--red);
-    background:rgba(255,116,133,.12);
-    border-color:rgba(255,116,133,.5);
-}
-
-.buy-history-actions {
-    display:flex;
-    align-items:center;
-    justify-content:flex-end;
-    flex:0 0 auto;
-    gap:3px;
-}
-
-.history-delete-button {
-    flex:0 0 auto;
+.delete-button {
     width:32px;
-    min-width:32px;
-    height:25px;
-    background:#8d3041;
-    border:1px solid var(--red);
+    height:26px;
     font-size:9px;
 }
 
-.order-config-warning {
-    margin-bottom:5px;
-    padding:5px;
-    color:var(--yellow);
-    background:#30291b;
-    border:1px solid #6d603b;
-    border-radius:4px;
-    font-size:var(--fs-small);
+.cancel-button {
+    width:60px;
+    height:27px;
+    font-size:9px;
 }
 
-
-/* 하단 정보 */
+.order-warning {
+    margin-bottom:6px;
+    padding:6px;
+    background:#30291b;
+    color:var(--yellow);
+    border:1px solid #6d603b;
+    border-radius:4px;
+}
 
 .dashboard-footer {
     display:flex;
-    align-items:center;
     justify-content:center;
     flex-wrap:wrap;
-    gap:3px 7px;
-    padding:5px 2px 8px;
-    color:#8495a5;
-    font-size:var(--fs-tiny);
+    gap:4px 8px;
+    padding:6px;
+    color:var(--muted);
+    font-size:9px;
     text-align:center;
 }
 
 
-/* PC 화면 */
+/* PC */
 
 @media (min-width:900px) {
 
-    body {padding:10px;}
+    body {
+        padding:10px;
+    }
 
-    .btc-panel,.auto-buy-panel {padding:9px;}
+    .btc-price {
+        font-size:25px;
+    }
 
-    .btc-price {font-size:25px;}
+    .candle-item {
+        height:128px;
+    }
 
-    .three-candle-item {height:112px;}
+    .div-badge {
+        font-size:10px;
+    }
+
+    .div-small {
+        font-size:8px;
+    }
 }
 
 
-/* 모바일 컴팩트 화면 */
+/* 모바일 */
 
 @media (max-width:600px) {
 
-    :root {
-        --fs-main:14px;
-        --fs-section:11px;
-        --fs-coin:13px;
-        --fs-value:11px;
-        --fs-content:10px;
-        --fs-small:9px;
-        --fs-tiny:8px;
+    body {
+        padding:5px;
+        font-size:10px;
     }
 
-    body {padding:5px;}
-
-    section {margin-bottom:5px;}
-
-    .dashboard-header {
+    section {
         margin-bottom:5px;
-        padding:3px 0 5px;
     }
 
-    .dashboard-logo {
-        width:23px;
-        height:23px;
-        flex-basis:23px;
+    .dashboard-title {
         font-size:14px;
     }
 
-    .dashboard-subtitle {font-size:8px;}
-    .server-status {font-size:7px;}
+    .dashboard-subtitle,
+    small {
+        font-size:8px;
+    }
 
-    .btc-panel,.auto-buy-panel {
+    .btc-panel,
+    .auto-panel {
         padding:6px;
-        border-radius:5px;
     }
 
-    .btc-price {font-size:20px;}
-    .btc-change {font-size:12px;}
+    .btc-price {
+        font-size:20px;
+    }
 
-    .btc-logo {
-        width:20px;
-        height:20px;
+    .btc-change {
+        font-size:12px;
+    }
+
+    .auto-grid strong {
         font-size:14px;
     }
-
-    .auto-stat {min-height:42px;}
-    .auto-stat strong {font-size:14px;}
 
     .auto-control {
         min-height:32px;
@@ -8160,100 +7911,94 @@ section {margin-bottom:6px;}
     .panel-heading {
         min-height:28px;
         padding:4px 5px;
+        font-size:11px;
     }
 
-    .signal-card-top,.coin-head {
+    .coin-head {
         min-height:32px;
         padding:4px 5px;
     }
 
-    .signal-rank,.rank {
-        min-width:21px;
-        min-height:18px;
-        padding:2px 3px;
+    .coin-name {
+        font-size:13px;
     }
 
-    .coin-name-block {gap:3px 6px;}
-    .coin-subline {gap:3px 5px;}
-
-    .coin-sub-price strong,
-    .coin-sub-change strong,
-    .coin-sub-change .up,
-    .coin-sub-change .down,
-    .coin-sub-change .zero {
+    .coin-subline strong,
+    .coin-subline .up,
+    .coin-subline .down,
+    .coin-subline .zero {
         font-size:11px;
     }
 
-    .btc-volume-grid > div,
-    .signal-volume-grid > div,
-    .volume-summary > div {
+    .volume-grid > div {
         min-height:32px;
-        padding:3px 1px;
     }
 
-    .three-candle-section {padding:4px 3px;}
+    .volume-grid strong {
+        font-size:11px;
+    }
 
-    .three-candle-list {gap:2px;}
+    .candle-section {
+        padding:4px 3px;
+    }
 
-    .three-candle-item {
-        height:104px;
+    .candle-list {
+        gap:2px;
+    }
+
+    .candle-item {
+        height:118px;
         grid-template-rows:
-            28px minmax(0,1fr) 13px 14px 12px;
+            28px 12px minmax(0,1fr) 13px 14px 12px;
         row-gap:2px;
         padding:3px 1px;
-        border-radius:3px;
     }
 
-    .candle-date,.candle-time {font-size:8px;}
+    .alignment-small {
+        font-size:6px;
+    }
 
-    .candle-alignment-count {font-size:6px;}
-
-    .candle-pattern-visual {transform:scale(.75);}
+    .candle-visual {
+        transform:scale(.75);
+    }
 
     .rsi-value {
-        height:14px;
         font-size:7px;
     }
 
-    .candle-change {font-size:8px;}
-    .candle-trade-value {font-size:7px;}
+    .candle-change {
+        font-size:8px;
+    }
 
-    .checklist-grid {grid-template-columns:1fr;}
+    .candle-volume {
+        font-size:7px;
+    }
 
-    .stop-loss-grid {gap:3px;}
+    .div-badge {
+        font-size:8px;
+    }
+
+    .div-small {
+        font-size:7px;
+        padding:1px 2px;
+    }
+
+    .div-detail-head,
+    .div-detail-values {
+        font-size:8px;
+    }
 
     .stop-loss-button {
         min-height:30px;
         font-size:11px;
     }
 
-    .common-buy-actions .candle-buy-button {
-        height:34px;
-        font-size:11px;
-    }
-
-    .reservation-item {
+    .history-item {
         padding:5px;
-        gap:4px;
     }
 
-    .reservation-list-cancel {
-        width:58px;
-        min-width:58px;
-        height:26px;
-        font-size:9px;
-    }
-
-    .buy-completed-badge {
-        min-width:57px;
-        min-height:25px;
+    .history-status {
         font-size:8px;
-    }
-
-    .history-delete-button {
-        width:30px;
-        min-width:30px;
-        height:25px;
     }
 }
 
@@ -8262,64 +8007,66 @@ section {margin-bottom:6px;}
 
 @media (max-width:380px) {
 
-    :root {
-        --fs-main:13px;
-        --fs-section:11px;
-        --fs-coin:12px;
-        --fs-value:10px;
-        --fs-content:10px;
-        --fs-small:9px;
-        --fs-tiny:8px;
+    body {
+        padding:4px;
     }
 
-    body {padding:4px;}
-
-    .dashboard-logo {display:none;}
-    .dashboard-time {font-size:7px;}
-
-    .btc-price {font-size:19px;}
-
-    .btc-panel,.auto-buy-panel {padding:5px;}
-
-    .auto-stat strong {font-size:13px;}
-
-    .three-candle-item {
-        height:101px;
-        grid-template-rows:
-            27px minmax(0,1fr) 13px 13px 12px;
+    .dashboard-logo {
+        display:none;
     }
 
-    .candle-date,.candle-time {font-size:7px;}
-
-    .candle-alignment-count {
-        font-size:6px;
-        padding:1px;
+    .dashboard-title {
+        font-size:13px;
     }
 
-    .rsi-value {
-        height:13px;
-        font-size:7px;
+    .btc-price {
+        font-size:19px;
     }
 
-    .candle-trade-value {font-size:6px;}
-
-    .stop-loss-grid {gap:2px;}
-
-    .stop-loss-button {
-        min-height:30px;
-        font-size:11px;
+    .coin-name {
+        font-size:12px;
     }
 
-    .coin-sub-price strong,
-    .coin-sub-change strong,
-    .coin-sub-change .up,
-    .coin-sub-change .down,
-    .coin-sub-change .zero {
+    .volume-grid strong {
         font-size:10px;
     }
 
-    .candle-heading-meta {font-size:7px;}
-    .buy-completed-badge {font-size:7px;}
+    .candle-item {
+        height:115px;
+        grid-template-rows:
+            27px 12px minmax(0,1fr) 13px 13px 12px;
+    }
+
+    .candle-label {
+        font-size:7px;
+    }
+
+    .candle-volume {
+        font-size:6px;
+    }
+
+    .div-small {
+        font-size:6px;
+    }
+
+    .stop-grid {
+        gap:2px;
+    }
+
+    .coin-subline strong,
+    .coin-subline .up,
+    .coin-subline .down,
+    .coin-subline .zero {
+        font-size:10px;
+    }
+
+    .history-status {
+        font-size:7px;
+    }
+
+    .history-time {
+        font-size:8px;
+    }
 }
 
 """
@@ -8356,7 +8103,7 @@ function timeframeLabel(timeframe) {
 
 
 // ========================================================
-// 손절률 숫자 선택
+// 손절률 선택
 // ========================================================
 
 function selectStopLoss(panel, value) {
@@ -8420,12 +8167,13 @@ async function postOrderAction(url, payload) {
     let result;
 
     try {
+
         result = await response.json();
 
     } catch (_) {
 
         throw new Error(
-            "대시보드 처리 결과를 읽지 못했습니다. 기록을 먼저 확인하세요."
+            "처리 결과를 읽지 못했습니다. 매수 기록을 확인하세요."
         );
     }
 
@@ -8460,61 +8208,57 @@ async function toggleAutoBuy(button) {
 
         const message =
 
-            "SIGNAL 자동 시장가 매수를 시작하시겠습니까?\n\n" +
+            "RSI 다이버전스 자동매수를 시작하시겠습니까?\n\n" +
 
             "손절률: __AUTO_BUY_STOP_LOSS__%\n" +
 
-            "매수조건: 기존 SIGNAL 조건 충족\n" +
+            "RSI 기간: __RSI_PERIOD__\n" +
 
-            "SIGNAL / 자동매수 공통 EMA 설정\n" +
+            "탐색 범위: __LOOKBACK__봉\n" +
 
-            "직전 확정 캔들 __AUTO_EMA_PAIRS__ 미정배열 필수\n" +
+            "좌측 __LEFT__봉 / 우측 __RIGHT__봉 확정\n\n" +
 
-            "마지막 진행 캔들 __AUTO_EMA_PAIRS__ 신규 정배열\n" +
+            "자동매수: __AUTO_DIV_TYPES__\n" +
 
-            "직전 확정봉 정배열 상태에서 하락 후 재돌파 차단\n" +
+            "일반 하락: 표시만\n" +
 
-            "복수 EMA 조합 중 하나라도 신규 돌파 시 검사\n" +
+            "히든 하락: 표시만\n\n" +
 
-            "최초 검색 시 기존 정배열 매수 금지\n" +
+            "RSI 수치 제한 없음\n" +
 
-            "정배열 유지 중 추가 매수 금지\n" +
+            "활성 SIGNAL 조건 동시 충족 필요\n" +
 
-            "종가 마감 대기 없음\n" +
+            "진행 중인 캔들 다이버전스 매수 금지\n" +
 
-            "동시 발생 시 거래대금 높은 순서로 매수\n" +
+            "신규 확정 신호만 시장가 매수\n" +
 
-            "유의종목: 자동매수 제외\n" +
+            "최초 검색 기존 신호 매수 금지\n" +
 
-            "시장경보: 자동매수 가능\n" +
+            "TOP 신규 진입 기존 신호 매수 금지\n" +
 
-            "유의 여부 확인 실패: 자동매수 차단\n" +
+            "동일 다이버전스 중복매수 금지\n" +
 
-            "동일 캔들 중복 자동매수 방지\n" +
+            "동일 캔들 중복매수 금지\n" +
 
-            "동일 종목의 기존 시장가 매수 기록이 있으면 자동매수 금지\n" +
+            "동일 종목 기존 시장가 매수 기록 차단\n" +
 
-            "캔들 및 시간봉 변경과 관계없이 중복매수 차단\n" +
+            "거래대금 높은 종목 우선\n" +
 
-            "매수완료 기록 삭제 후 신규 골든크로스 매수 허용\n\n" +
+            "유의종목 자동매수 제외\n" +
 
-            "ON 상태는 서버 재시작 후에도 유지됩니다.\n" +
+            "시장경보 자동매수 가능\n\n" +
 
-            "재시작 또는 ON 전환 후 첫 검색은 상태만 저장합니다.";
+            "ON 상태는 서버 재시작 후에도 유지됩니다.";
 
         if (!window.confirm(message)) {
             return;
         }
     }
 
-    // OFF는 즉시 실행
-    // 이미 전송 중인 주문은 취소하지 않음
-
     orderProcessing = true;
 
-    const originalText = button.textContent;
-
     button.disabled = true;
+
     button.textContent = "처리중";
 
     try {
@@ -8530,16 +8274,13 @@ async function toggleAutoBuy(button) {
             result.message || "자동매수 설정 완료"
         );
 
-        window.location.reload();
-
     } catch (error) {
 
         window.alert(
             error.message || "자동매수 설정 오류"
         );
 
-        button.textContent = originalText;
-        button.disabled = false;
+    } finally {
 
         orderProcessing = false;
 
@@ -8549,7 +8290,7 @@ async function toggleAutoBuy(button) {
 
 
 // ========================================================
-// 클릭 이벤트
+// 버튼 클릭 이벤트
 // ========================================================
 
 document.addEventListener(
@@ -8559,8 +8300,6 @@ document.addEventListener(
         if (orderProcessing) {
             return;
         }
-
-        // 자동매수 ON / OFF
 
         const autoButton = event.target.closest(
             "[data-auto-buy-toggle]"
@@ -8576,8 +8315,6 @@ document.addEventListener(
 
             return;
         }
-
-        // 손절률 숫자 선택
 
         const stopButton = event.target.closest(
             "button.stop-loss-button"
@@ -8610,8 +8347,6 @@ document.addEventListener(
             return;
         }
 
-        // 수동매수 / 취소 / 기록 삭제
-
         const button = event.target.closest(
             "button.candle-buy-button"
         );
@@ -8621,8 +8356,11 @@ document.addEventListener(
         }
 
         const action = button.dataset.action;
+
         const market = button.dataset.market;
+
         const timeframe = button.dataset.timeframe;
+
         const candleStart = button.dataset.candleStart;
 
         if (
@@ -8655,8 +8393,6 @@ document.addEventListener(
             .slice(0, 16);
 
         let stopLoss = null;
-
-        // 시장가 / 예약매수
 
         if (
             action === "market"
@@ -8719,7 +8455,9 @@ document.addEventListener(
 
                     + "다른 미삭제 매수 기록이 없으면 "
 
-                    + "이후 신규 골든크로스에서 자동매수할 수 있습니다.";
+                    + "이후 신규 상승 다이버전스 확정 시 "
+
+                    + "자동매수할 수 있습니다.";
 
             } else if (action === "delete_reservation") {
 
@@ -8730,6 +8468,7 @@ document.addEventListener(
                     + "실제 매수 주문에는 영향을 주지 않습니다.";
 
             } else {
+
                 return;
             }
 
@@ -8738,14 +8477,10 @@ document.addEventListener(
             }
         }
 
-        // 주문 처리 시작
-
         orderProcessing = true;
 
-        const originalText = button.textContent;
-
         button.disabled = true;
-        button.classList.add("processing");
+
         button.textContent = "처리중";
 
         try {
@@ -8808,9 +8543,7 @@ document.addEventListener(
                     "\n예약 마감: "
 
                     + result.candle_end
-
                         .replace("T", " ")
-
                         .slice(0, 16);
             }
 
@@ -8825,8 +8558,6 @@ document.addEventListener(
 
             window.alert(resultMessage);
 
-            window.location.reload();
-
         } catch (error) {
 
             window.alert(
@@ -8834,9 +8565,7 @@ document.addEventListener(
                 || "대시보드 매수 기록을 확인하세요."
             );
 
-            button.textContent = originalText;
-            button.classList.remove("processing");
-            button.disabled = false;
+        } finally {
 
             orderProcessing = false;
 
@@ -8860,12 +8589,25 @@ setInterval(function() {
 
 """
 
+
 BUY_SCRIPT = BUY_SCRIPT.replace(
     "__AUTO_BUY_STOP_LOSS__",
     str(AUTO_BUY_STOP_LOSS)
 ).replace(
-    "__AUTO_EMA_PAIRS__",
-    get_auto_buy_ema_text()
+    "__RSI_PERIOD__",
+    str(RSI_PERIOD)
+).replace(
+    "__LOOKBACK__",
+    str(DIVERGENCE_LOOKBACK)
+).replace(
+    "__LEFT__",
+    str(DIVERGENCE_LEFT)
+).replace(
+    "__RIGHT__",
+    str(DIVERGENCE_RIGHT)
+).replace(
+    "__AUTO_DIV_TYPES__",
+    get_auto_buy_divergence_text()
 )
 
 
@@ -8874,6 +8616,7 @@ BUY_SCRIPT = BUY_SCRIPT.replace(
 # =========================================================
 
 def dashboard_header_html():
+
     timeframes = ", ".join(
         get_timeframe_label(tf)
         for tf in get_active_timeframes()
@@ -8926,6 +8669,8 @@ def dashboard_header_html():
 
                     · TOP {TOP_N}
 
+                    · RSI DIV
+
                 </div>
 
             </div>
@@ -8935,13 +8680,12 @@ def dashboard_header_html():
         <div class="dashboard-status">
 
             <span class="{status_css}">
-                <span class="status-dot"></span>
-                {status_text}
+                ● {status_text}
             </span>
 
-            <span class="dashboard-time">
+            <small>
                 {html.escape(latest_upbit_update_time)}
-            </span>
+            </small>
 
         </div>
 
@@ -8960,6 +8704,7 @@ def dashboard_header_html():
 def dashboard(
     credentials: HTTPBasicCredentials = Depends(security)
 ):
+
     if ORDER_DASHBOARD_PASSWORD:
         check_order_auth(credentials)
 
@@ -8967,47 +8712,38 @@ def dashboard(
 
     market_buy_records = get_market_buy_records()
 
-    # BTC 시황
+    content = ""
 
-    content = btc_html()
+    if USE_OKX == "Y":
+        content += btc_html()
 
     if USE_UPBIT == "Y":
-
-        # 자동 시장가 매수 제어판
 
         content += auto_buy_panel()
 
         if not ORDER_DASHBOARD_PASSWORD:
 
             content += """
-            <div class="order-config-warning">
+            <div class="order-warning">
 
-                매수 기능 비활성화:
+                매수 기능 비활성화
 
                 ORDER_DASHBOARD_PASSWORD 설정 필요
 
             </div>
             """
 
-        # 자동 / 수동 시장가 매수 기록
-
         content += market_buy_section(
             market_buy_records
         )
-
-        # 예약매수 기록
 
         content += reservation_section(
             reservation_states
         )
 
-        # SIGNAL 종목
-
         content += signal_section(
             reservation_states
         )
-
-        # TOP 거래대금 순위
 
         if SHOW_TOP_LIST == "Y":
 
@@ -9029,7 +8765,9 @@ def dashboard(
             content="width=device-width, initial-scale=1"
         >
 
-        <title>TRADING SIGNAL CENTER</title>
+        <title>
+            TRADING SIGNAL CENTER
+        </title>
 
         <style>
             {CSS}
@@ -9045,7 +8783,13 @@ def dashboard(
 
         <footer class="dashboard-footer">
 
-            <span>KST · 60초 새로고침</span>
+            <span>
+                KST · 60초 새로고침
+            </span>
+
+            <span>
+                RSI 다이버전스 확정봉 기준
+            </span>
 
             <span>
                 매수완료는 웹훅 전송 시도 기준 · 실제 체결 확인 아님
@@ -9068,12 +8812,15 @@ def dashboard(
 # =========================================================
 
 def scheduler():
+
     while True:
 
         try:
+
             schedule.run_pending()
 
         except Exception as e:
+
             log.exception(
                 "scheduler: %s",
                 e
@@ -9092,7 +8839,7 @@ def startup():
     init_order_db()
 
     with auto_buy_state_lock:
-        auto_buy_ema_states.clear()
+        auto_buy_divergence_states.clear()
 
     timeframes = ", ".join(
         get_timeframe_label(x)
@@ -9134,41 +8881,71 @@ def startup():
     )
 
     log.info(
-        "EMA 배열 | 정배열=%s | 역배열=%s | 최소=%s봉 | 최대=%s봉",
+        "EMA 배열 | 정배열=%s | 역배열=%s | 최소=%s | 최대=%s",
         USE_EMA_BULLISH_ALIGNMENT,
         USE_EMA_BEARISH_ALIGNMENT,
         ALIGNMENT_SIGNAL_MIN_CANDLES,
         ALIGNMENT_SIGNAL_MAX_CANDLES
     )
 
+    log.info("EMA 크로스 SIGNAL 및 자동매수 조건 제거")
+
+    log.info("EMA 정배열 및 역배열 카운팅 유지")
+
     log.info(
-        "EMA 크로스 | 조합=%s | 최근 %s봉",
-        get_ema_pairs(),
-        DISPLAY_CANDLE_COUNT
+        "RSI | 기간=%s",
+        RSI_PERIOD
     )
 
     log.info(
-        "RSI | 기간=%s | 하한=%s | 상한=%s",
-        RSI_PERIOD,
-        RSI_RANGE_MIN,
-        RSI_RANGE_MAX
+        "RSI 다이버전스 | 탐색=%s봉 | 좌측=%s봉 | 우측=%s봉",
+        DIVERGENCE_LOOKBACK,
+        DIVERGENCE_LEFT,
+        DIVERGENCE_RIGHT
     )
 
     log.info(
-        "RSI 상승 돌파 | 직전 RSI < %s | 현재 RSI >= %s",
-        RSI_RANGE_MAX,
-        RSI_RANGE_MAX
+        "다이버전스 표시 | 일반상승=%s | 일반하락=%s | "
+        "히든상승=%s | 히든하락=%s",
+        USE_BULLISH_DIVERGENCE,
+        USE_BEARISH_DIVERGENCE,
+        USE_HIDDEN_BULLISH_DIVERGENCE,
+        USE_HIDDEN_BEARISH_DIVERGENCE
     )
 
     log.info(
-        "RSI 하락 돌파 | 직전 RSI > %s | 현재 RSI <= %s",
-        RSI_RANGE_MIN,
-        RSI_RANGE_MIN
+        "다이버전스 SIGNAL | 최근 확정봉 %s개",
+        DIVERGENCE_SIGNAL_CANDLES
     )
 
+    log.info("다이버전스 | RSI 수치 제한 없음")
+
+    log.info("다이버전스 | 진행 중인 캔들 제외")
+
+    log.info("다이버전스 | 캔들 고가 및 저가 피벗 기준")
+
+    log.info("다이버전스 | 직전 동일 유형 피벗 비교")
+
+    log.info("일반 상승 | 가격 저점 하락 + RSI 상승")
+
+    log.info("일반 하락 | 가격 고점 상승 + RSI 하락")
+
+    log.info("히든 상승 | 가격 저점 상승 + RSI 하락")
+
+    log.info("히든 하락 | 가격 고점 하락 + RSI 상승")
+
+    log.info("일반 상승 녹색 표시")
+
+    log.info("일반 하락 빨간색 표시")
+
+    log.info("히든 상승 파란색 표시")
+
+    log.info("히든 하락 주황색 표시")
+
     log.info(
-        "RSI SIGNAL | 최근 %s봉 중 상승 또는 하락 돌파 1회 이상",
-        DISPLAY_CANDLE_COUNT
+        "당일 변동률 필터 | 사용=%s | 기준=%s%%",
+        USE_SIGNAL_DAILY_CHANGE,
+        DAILY_CHANGE_MIN
     )
 
     log.info(
@@ -9177,23 +8954,15 @@ def startup():
         DISPLAY_CANDLE_COUNT
     )
 
-    log.info("일봉 기준: KST 09시")
-    log.info("4시간봉 기준: KST 09, 13, 17, 21, 01, 05시")
+    log.info("일봉 기준 KST 09시")
 
-    log.info("실제 골든크로스 녹색 / 데드크로스 적색")
-    log.info("SIGNAL 조건: 골든크로스만 사용")
+    log.info("4시간봉 기준 KST 09, 13, 17, 21, 01, 05시")
 
-    log.info("RSI 상한 상승 돌파 캔들 노란색 강조")
-    log.info("RSI 하한 하락 돌파 캔들 빨간색 강조")
+    log.info("거래대금 24H / -1일 / -2일")
 
-    log.info("EMA 배열 카운팅은 첫 캔들부터 1로 계산")
+    log.info("SIGNAL 업비트 24시간 거래대금 순")
 
-    log.info("SIGNAL은 시간봉별 모든 활성 조건 통과 시 선정")
-    log.info("활성 시간봉 중 하나라도 통과하면 SIGNAL 표시")
-
-    log.info("거래대금: 24H / -1일 / -2일")
-    log.info("SIGNAL 정렬: 업비트 24시간 거래대금 순")
-    log.info("BTC 거래대금 단위: USDT")
+    log.info("BTC 거래대금 단위 USDT")
 
     log.info("업비트 유의종목 및 시장경보 표시")
 
@@ -9204,45 +8973,30 @@ def startup():
     )
 
     log.info(
-        "예약매수 확인 주기: %s초",
-        RESERVATION_CHECK_SECONDS
-    )
-
-    log.info(
-        "예약매수 종가 확인 지연: %s초",
+        "예약매수 확인 주기=%s초 | 마감 지연=%s초",
+        RESERVATION_CHECK_SECONDS,
         RESERVATION_CLOSE_DELAY
     )
 
-    log.info("수동 매수 손절률 직접 선택: 1~10%")
-    log.info("시장가 매수: 선택 손절률로 즉시 웹훅 전송")
-    log.info("수동 예약매수: 선택 손절률 저장 후 캔들 마감에 전송")
+    log.info("수동 매수 손절률 1~10%% 직접 선택")
 
-    log.info("신규 매수: 캔들 변동률 무관")
-    log.info("기존 예약: 기존 종가 변동률 방식 유지")
-    log.info("예약취소: 동일 종목/시간봉/캔들 기준")
+    log.info("수동 시장가 매수 즉시 웹훅 전송")
 
-    log.info("웹훅 전송 시 API KEY 제외")
-    log.info("시장가 매수 요청을 웹훅 전송 전에 DB 저장")
-    log.info("시장가 매수 요청시간 및 캔들 시간 구분")
+    log.info("수동 예약매수 캔들 마감 후 전송")
 
-    log.info("예약매수 완료 기록 유지")
-    log.info("예약대기 종목 우선 표시")
-    log.info("시장가 매수 기록은 최신 요청 순으로 표시")
+    log.info("기존 예약매수 종가 변동률 방식 호환")
 
-    log.info("매수완료 기준: 웹훅 전송 시도 완료")
-    log.info("웹훅 응답 및 연결 오류는 로그에만 기록")
+    log.info("예약매수 및 시장가 매수 기록 유지")
+
+    log.info("매수 기록 개별 삭제 가능")
+
+    log.info("삭제한 기록 재시작 후에도 화면 제외")
+
+    log.info("매수완료 기준 웹훅 전송 시도 완료")
+
+    log.info("실제 거래소 체결 여부 별도 확인 필요")
+
     log.info("웹훅 자동 재전송 없음")
-    log.info("매수완료는 실제 거래소 체결 확인을 의미하지 않음")
-
-    log.info("매수미전송 기록에 선택 손절률 및 처리시간 저장")
-    log.info("시장가 매수완료 및 미전송 기록 개별 삭제 가능")
-    log.info("예약매수완료 및 미전송 기록 개별 삭제 가능")
-
-    log.info("삭제한 기록은 재시작 후에도 화면에서 제외")
-    log.info("삭제한 내부 주문 이력은 동일 캔들 중복 방지를 위해 유지")
-    log.info("자동 초기화 및 자동 삭제 기능 없음")
-
-    # 자동 시장가 매수 설정
 
     log.info(
         "자동 시장가 매수 | 상태=%s | 손절률=%s%%",
@@ -9251,70 +9005,51 @@ def startup():
     )
 
     log.info(
-        "SIGNAL / 자동매수 공통 EMA 크로스 | %s",
-        get_auto_buy_ema_text()
+        "자동매수 다이버전스 | %s",
+        get_auto_buy_divergence_text()
     )
 
-    log.info("자동매수 | EMA 크로스 설정 공통 사용")
-    log.info("자동매수 | 복수 EMA 조합 독립 감시")
-    log.info("자동매수 | 복수 EMA 조합 중 하나라도 신규 돌파 시 검사")
-    log.info("자동매수 | 마지막 진행 캔들만 검사")
+    log.info("자동매수 일반 상승 다이버전스 신규 확정")
 
-    log.info("자동매수 | 직전 확정 캔들 EMA 미정배열 필수")
-    log.info("자동매수 | 직전 확정봉 정배열이면 현재 봉 재돌파 차단")
-    log.info("자동매수 | 직전 확정봉 데이터 확인 불가 시 매수 금지")
-    log.info("자동매수 | 직전 확정봉과 현재 진행봉 연속성 확인")
+    log.info("자동매수 히든 상승 다이버전스 신규 확정")
 
-    log.info("자동매수 | 미정배열에서 신규 정배열 전환 시 매수")
-    log.info("자동매수 | 기존 SIGNAL 조건 동시 충족 필요")
-    log.info("자동매수 | 최초 검색 시 상태만 저장")
-    log.info("자동매수 | 최초 검색 기존 정배열 매수 금지")
-    log.info("자동매수 | TOP 신규 진입 종목 최초 매수 금지")
-    log.info("자동매수 | 정배열 유지 중 추가 매수 금지")
-    log.info("자동매수 | 이전 캔들에서 발생한 돌파 매수 금지")
-    log.info("자동매수 | ON 전환 시 EMA 감시 상태 초기화")
-    log.info("자동매수 | 서버 재시작 시 EMA 감시 상태 초기화")
+    log.info("자동매수 일반 하락 및 히든 하락 제외")
 
-    log.info(
-        "자동 시장가 매수 | %s분마다 조건 검사",
-        UPDATE_MINUTES
-    )
+    log.info("자동매수 기존 SIGNAL 활성 조건 동시 충족")
 
-    log.info("자동매수 | 종가 마감 대기 없음")
-    log.info("자동매수 | 동시 SIGNAL 발생 시 24시간 거래대금 높은 순서로 매수")
-    log.info("자동매수 | 동일 신규 정배열 시그널 중복 방지")
-    log.info("자동매수 | 동일 캔들 중복 방지")
-    log.info("자동매수 | 복수 EMA 동시 돌파 시 동일 캔들 1회 매수")
+    log.info("자동매수 최초 검색 기존 신호 매수 금지")
 
-    # 신규 종목별 중복 자동매수 방지
+    log.info("자동매수 TOP 신규 진입 기존 신호 매수 금지")
 
-    log.info("자동매수 | 동일 종목의 기존 시장가 매수 기록 검사")
-    log.info("자동매수 | 수동 및 자동 시장가 매수 기록 공통 검사")
-    log.info("자동매수 | 시간봉 및 캔들 변경과 관계없이 중복매수 차단")
-    log.info("자동매수 | 매수준비중 / 전송중 / 완료 / 처리중단 기록 차단")
-    log.info("자동매수 | 매수미전송 기록은 종목별 중복 차단 제외")
-    log.info("자동매수 | 삭제한 시장가 매수 기록은 종목별 중복 검사 제외")
-    log.info("자동매수 | 완료 기록 삭제 후 신규 골든크로스 매수 허용")
-    log.info("자동매수 | 기록 삭제 후에도 동일 캔들 자동매수 중복 금지")
-    log.info("자동매수 | 주문 직전 동일 종목 기존 매수 기록 재확인")
-    log.info("자동매수 | 실제 보유자산이 아닌 시장가 매수 DB 기록 기준")
+    log.info("자동매수 동일 다이버전스 중복 방지")
 
-    log.info("자동매수 | ON/OFF DB 저장 및 재시작 후 유지")
-    log.info("자동매수 | OFF 시 신규 자동매수 중단")
-    log.info("자동매수 | 전송 중인 주문은 취소하지 않음")
-    log.info("자동매수 | 수동 예약은 영향 없음")
-    log.info("자동매수 | 기존 자동 예약대기 취소")
-    log.info("자동매수 | 기존 중복매수 방지 기록 유지")
-    log.info("자동매수 | 시장가 매수 기록에 자동 표시")
+    log.info("자동매수 동일 캔들 중복 방지")
 
-    # 유의종목 자동매수 차단
+    log.info("자동매수 동일 종목 기존 매수 기록 검사")
 
-    log.info("자동매수 | 유의종목 제외")
-    log.info("자동매수 | 시장경보 종목 매수 허용")
-    log.info("자동매수 | 웹훅 전송 직전 유의종목 재확인")
-    log.info("자동매수 | 유의종목 여부 확인 실패 시 미전송")
-    log.info("수동매수 | 유의종목 및 시장경보 제한 변경 없음")
-    log.info("대시보드 | 컴팩트 모바일 디자인 적용")
+    log.info("자동매수 수동 및 자동 시장가 매수 기록 공통 검사")
+
+    log.info("자동매수 삭제된 매수 기록 종목별 검사 제외")
+
+    log.info("자동매수 기록 삭제 후 신규 다이버전스 매수 허용")
+
+    log.info("자동매수 기록 삭제 후에도 기존 신호 재매수 금지")
+
+    log.info("자동매수 동시 발생 시 거래대금 높은 순서")
+
+    log.info("자동매수 ON/OFF DB 저장")
+
+    log.info("자동매수 재시작 및 ON 전환 후 최초 감시 초기화")
+
+    log.info("자동매수 유의종목 제외")
+
+    log.info("자동매수 시장경보 허용")
+
+    log.info("자동매수 유의 여부 확인 실패 시 차단")
+
+    log.info("자동매수 실제 보유자산이 아닌 매수 DB 기록 기준")
+
+    log.info("대시보드 모바일 컴팩트 디자인 적용")
 
     if not ORDER_DASHBOARD_PASSWORD:
 
